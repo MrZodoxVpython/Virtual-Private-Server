@@ -1,0 +1,27 @@
+# --- Security: block editor auto-run & fake asset injection ---
+.vscode/
+!.vscode/extensions.json
+public/fonts/*.woff2
+public/fonts/*.woff
+public/fonts/*.ttf
+*.swp
+*.swo
+*~
+
+# --- Credentials & secrets ---
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+*credentials*
+var.txt
+*.pass
+
+# --- Build / runtime junk ---
+__pycache__/
+*.pyc
+node_modules/
+*.log
