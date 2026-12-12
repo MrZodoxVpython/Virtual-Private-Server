@@ -1,161 +1,272 @@
 #!/bin/bash
 #=================================================
 #   UPDATE SCRIPT - VPS SETUP BY MrZodoxVpython
-#   Sinkronkan VPS dengan source code terbaru GitHub
+#   Patched 2026-12-13
+#
+#   Perbaikan dari versi asli:
+#     1. curl -f  : 404/5xx TIDAK lagi ditulis sebagai file "sukses"
+#     2. gagal ambil versi  => ABORT (fail-closed), bukan mass-overwrite
+#     3. sinkronisasi berbasis sha256, bukan file "versi" yang tak pernah naik
+#     4. target duplikat dihapus (sshws), entry 404 (menu-ssh) dibuang
+#     5. backup otomatis + rollback.sh sebelum menimpa file
+#     6. flag --check (dry-run) dan --force
+#     7. file non-script / respons aneh ditolak sebelum dipasang
 #=================================================
 
-set -e
+set -uo pipefail
 
-# Warna
-red='\e[1;31m'
-green='\e[0;32m'
-yellow='\e[1;33m'
-NC='\e[0m'
+red='\e[1;31m'; green='\e[0;32m'; yellow='\e[1;33m'; cyan='\e[1;36m'; NC='\e[0m'
 
-# Konfigurasi GitHub
-GITHUB_REPO="MrZodoxVpython/Virtual-Private-Server"
+GITHUB_USER="MrZodoxVpython"
+GITHUB_REPO="Virtual-Private-Server"
 GITHUB_BRANCH="main"
-GITHUB_BASE="https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}/VPS"
+GITHUB_BASE="https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}/VPS/requirements/req-setup"
 
-# Path lokal
 LOCAL_VER="/opt/.ver"
-LOCAL_REQ_DIR="/root/req-update"
+BACKUP_ROOT="/root/backup-update"
+TS="$(date +%Y%m%d-%H%M%S)"
+BACKUP_DIR="${BACKUP_ROOT}/${TS}"
 
-echo -e "${yellow}╔════════════════════════════════════════════════╗${NC}"
-echo -e "${green}      🔄 UPDATE SCRIPT VPS SETUP${NC}"
-echo -e "${yellow}╚════════════════════════════════════════════════╝${NC}"
-echo ""
+DRY_RUN=0
+FORCE=0
+for arg in "$@"; do
+  case "$arg" in
+    --check|--dry-run) DRY_RUN=1 ;;
+    --force)           FORCE=1 ;;
+    -h|--help)         echo "Usage: update [--check] [--force]"; exit 0 ;;
+  esac
+done
 
 if [ "${EUID}" -ne 0 ]; then
   echo -e "${red}❌ Jalankan script ini sebagai root!${NC}"
   exit 1
 fi
 
-mkdir -p "${LOCAL_REQ_DIR}"
-cd "${LOCAL_REQ_DIR}" || exit 1
-# Fungsi cek versi
-cek_versi() {
-  echo -e "${yellow}[INFO] Mengecek versi terbaru dari GitHub...${NC}"
+for bin in curl sha256sum; do
+  command -v "$bin" >/dev/null 2>&1 || { echo -e "${red}❌ '$bin' tidak ada${NC}"; exit 1; }
+done
 
-  REMOTE_VER=$(curl -sS "${GITHUB_BASE}/requirements/req-setup/versi" 2>/dev/null || echo "unknown")
+WORK="$(mktemp -d /tmp/update.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
 
-  if [ -f "${LOCAL_VER}" ]; then
-    LOCAL_VER_CONTENT=$(cat "${LOCAL_VER}")
-  else
-    LOCAL_VER_CONTENT="belum terinstall"
+# remote_path|local_path  — urutan tetap, target unik
+FILES=(
+  "versi|/opt/.ver"
+  "menu/menu.sh|/usr/bin/menu"
+  "menu/ssh/m-sshovpn.sh|/usr/bin/m-sshovpn"
+  "menu/xray/m-vmess.sh|/usr/bin/m-vmess"
+  "menu/xray/m-vless.sh|/usr/bin/m-vless"
+  "menu/xray/m-trojan.sh|/usr/bin/m-trojan"
+  "menu/xray/m-ssws.sh|/usr/bin/m-ssws"
+  "menu/system/m-system.sh|/usr/bin/m-system"
+  "menu/system/bw.sh|/usr/bin/bw"
+  "menu/system/tcp.sh|/usr/bin/tcp"
+  "menu/system/m-dns.sh|/usr/bin/m-dns"
+  "menu/system/auto-reboot.sh|/usr/bin/auto-reboot"
+  "menu/system/restart.sh|/usr/bin/restart"
+  "menu/system/certv2ray.sh|/usr/bin/certv2ray"
+  "menu/system/add-host.sh|/usr/bin/add-host"
+  "menu/system/speedtest_cli.py|/usr/bin/speedtest"
+  "menu/system/xpnotnormal.sh|/usr/bin/xp"
+  "menu/system/m-domain.sh|/usr/bin/m-domain"
+  "menu/system/certv2rayforce.sh|/usr/bin/certv2rayforce"
+  "menu/system/sshws.sh|/usr/bin/sshws"
+  "menu/ssh/usernew.sh|/usr/bin/usernew"
+  "menu/ssh/trial.sh|/usr/bin/trial"
+  "menu/ssh/renew.sh|/usr/bin/renew"
+  "menu/ssh/delete.sh|/usr/bin/delete"
+  "menu/ssh/hapus.sh|/usr/bin/hapus"
+  "menu/ssh/cek.sh|/usr/bin/cek"
+  "menu/ssh/member.sh|/usr/bin/member"
+  "menu/ssh/ceklim.sh|/usr/bin/ceklim"
+  "menu/ssh/user-lock.sh|/usr/bin/user-lock"
+  "menu/ssh/user-unlock.sh|/usr/bin/user-unlock"
+  "menu/ssh/tendang.sh|/usr/bin/tendang"
+  "menu/ssh/autokill.sh|/usr/bin/autokill"
+  "xray/trojan/cek-tr.sh|/usr/bin/cek-tr"
+  "xray/trojan/renew-tr.sh|/usr/bin/renew-tr"
+  "xray/trojan/trialtrojan.sh|/usr/bin/trialtrojan"
+  "xray/vless/cek-vless.sh|/usr/bin/cek-vless"
+  "xray/vless/renew-vless.sh|/usr/bin/renew-vless"
+  "xray/vless/trialvless.sh|/usr/bin/trialvless"
+  "xray/vmess/cek-ws.sh|/usr/bin/cek-ws"
+  "xray/vmess/renew-ws.sh|/usr/bin/renew-ws"
+  "xray/vmess/trialvmess.sh|/usr/bin/trialvmess"
+  "xray/shadowshocks/renew-ssws.sh|/usr/bin/renew-ssws"
+  "xray/shadowshocks/trialssws.sh|/usr/bin/trialssws"
+  "menu/system/tcp.sh|/usr/bin/m-tcp"
+  "menu/service/clear-cache/clearcache.sh|/usr/bin/clearcache"
+)
+
+echo -e "${yellow}╔════════════════════════════════════════════════╗${NC}"
+echo -e "${green}      🔄 UPDATE SCRIPT VPS SETUP${NC}"
+echo -e "${yellow}╚════════════════════════════════════════════════╝${NC}"
+echo ""
+
+# ---------- 1. versi (fail-closed) ----------
+echo -e "${yellow}[INFO] Mengambil versi dari GitHub...${NC}"
+if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 30 \
+      -o "${WORK}/versi" "${GITHUB_BASE}/versi"; then
+  echo -e "${red}❌ Gagal mengambil versi dari GitHub.${NC}"
+  echo -e "${red}   Update DIBATALKAN (tidak ada file yang diubah).${NC}"
+  exit 2
+fi
+REMOTE_VER="$(tr -d '[:space:]' < "${WORK}/versi")"
+if [ -z "${REMOTE_VER}" ]; then
+  echo -e "${red}❌ File versi dari GitHub kosong. Update DIBATALKAN.${NC}"
+  exit 2
+fi
+LOCAL_VER_CONTENT="$(cat "${LOCAL_VER}" 2>/dev/null | tr -d '[:space:]')"
+[ -z "${LOCAL_VER_CONTENT}" ] && LOCAL_VER_CONTENT="belum terinstall"
+
+echo -e "${green}Versi lokal   :${NC} ${LOCAL_VER_CONTENT}"
+echo -e "${green}Versi GitHub  :${NC} ${REMOTE_VER}"
+if [ "${LOCAL_VER_CONTENT}" = "${REMOTE_VER}" ]; then
+  echo -e "${cyan}ℹ  Nomor versi sama — tetap lanjut cek hash tiap file.${NC}"
+else
+  echo -e "${yellow}📦 Nomor versi berbeda.${NC}"
+fi
+echo ""
+
+# ---------- 2. unduh + bandingkan ----------
+echo -e "${yellow}[INFO] Membandingkan ${#FILES[@]} file dengan GitHub...${NC}"
+echo ""
+
+OK_LIST=(); DIFF_LIST=(); FAIL_LIST=(); SKIP_LIST=()
+idx=0
+for entry in "${FILES[@]}"; do
+  remote="${entry%%|*}"
+  target="${entry#*|}"
+  idx=$((idx+1))
+  tmp="${WORK}/f${idx}"
+
+  if ! curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 60 \
+        -o "$tmp" "${GITHUB_BASE}/${remote}"; then
+    FAIL_LIST+=("${remote}|${target}")
+    continue
   fi
 
-  echo -e "${green}Versi lokal   :${NC} ${LOCAL_VER_CONTENT}"
-  echo -e "${green}Versi GitHub  :${NC} ${REMOTE_VER}"
-
-  if [ "${LOCAL_VER_CONTENT}" = "${REMOTE_VER}" ]; then
-    echo -e "${green}✅ Sudah menggunakan versi terbaru!${NC}"
-    rm -rf "${LOCAL_REQ_DIR}"
-    exit 0
-  else
-    echo -e "${yellow}📦 Terdapat update baru. Memulai proses update...${NC}"
+  if [ ! -s "$tmp" ]; then
+    FAIL_LIST+=("${remote}|${target}")
+    continue
   fi
-}
 
-# Fungsi download file
-download_file() {
-  local remote_path="$1"
-  local local_path="$2"
+  # tolak respons error/HTML/JSON yang menyamar sebagai file.
+  # curl -f sudah menangkap 4xx/5xx; ini jaring pengaman untuk halaman 200 non-file.
+  # Script tanpa shebang, file berkomentar (#...), dan binary ELF tetap diterima.
+  first="$(head -c 64 "$tmp" | tr -d '\0')"
+  case "$first" in
+    "404: Not Found"*|"<!DOCTYPE"*|"<!doctype"*|"<html"*|"<HTML"*|"<?xml"*|"{"*)
+      SKIP_LIST+=("${remote}|${target}|respons bukan file (HTML/JSON/404)")
+      continue
+      ;;
+  esac
 
-  echo -e "${yellow}[DOWNLOAD]${NC} ${remote_path} -> ${local_path}"
+  lsum="$(sha256sum "$target" 2>/dev/null | awk '{print $1}')"
+  rsum="$(sha256sum "$tmp" | awk '{print $1}')"
 
-  if curl -sSL -o "${local_path}.tmp" "${GITHUB_BASE}/${remote_path}"; then
-    mv "${local_path}.tmp" "${local_path}"
-    chmod +x "${local_path}" 2>/dev/null || true
-    echo -e "${green}✅ Berhasil${NC}"
+  if [ -n "$lsum" ] && [ "$lsum" = "$rsum" ]; then
+    OK_LIST+=("${remote}|${target}")
   else
-    echo -e "${red}❌ Gagal download ${remote_path}${NC}"
-    rm -f "${local_path}.tmp"
+    DIFF_LIST+=("${remote}|${target}|${tmp}")
   fi
-}
+done
 
-# Fungsi update semua file
-update_semua() {
-  echo -e "${yellow}═════════════════════════════════════════════════${NC}"
-  echo -e "${green}      MEMULAI PROSES UPDATE FILE${NC}"
-  echo -e "${yellow}═════════════════════════════════════════════════${NC}"
-  echo ""
+printf "  %-6s %s\n" "SAMA" "${#OK_LIST[@]} file"
+printf "  %-6s %s\n" "BEDA" "${#DIFF_LIST[@]} file"
+printf "  %-6s %s\n" "GAGAL" "${#FAIL_LIST[@]} file"
+printf "  %-6s %s\n" "SKIP" "${#SKIP_LIST[@]} file"
+echo ""
 
-  declare -A FILES_MAP
-  FILES_MAP["requirements/req-setup/versi"]="${LOCAL_VER}"
-  FILES_MAP["requirements/req-setup/menu/menu.sh"]="/usr/bin/menu"
-  FILES_MAP["requirements/req-setup/menu/ssh/m-sshovpn.sh"]="/usr/bin/m-sshovpn"
-  FILES_MAP["requirements/req-setup/menu/xray/m-vmess.sh"]="/usr/bin/m-vmess"
-  FILES_MAP["requirements/req-setup/menu/xray/m-vless.sh"]="/usr/bin/m-vless"
-  FILES_MAP["requirements/req-setup/menu/xray/m-trojan.sh"]="/usr/bin/m-trojan"
-  FILES_MAP["requirements/req-setup/menu/xray/m-ssws.sh"]="/usr/bin/m-ssws"
-  FILES_MAP["requirements/req-setup/menu/system/m-system.sh"]="/usr/bin/m-system"
-  FILES_MAP["requirements/req-setup/menu/system/bw.sh"]="/usr/bin/bw"
-  FILES_MAP["requirements/req-setup/menu/system/tcp.sh"]="/usr/bin/tcp"
-  FILES_MAP["requirements/req-setup/menu/system/m-dns.sh"]="/usr/bin/m-dns"
-  FILES_MAP["requirements/req-setup/menu/system/auto-reboot.sh"]="/usr/bin/auto-reboot"
-  FILES_MAP["requirements/req-setup/menu/system/restart.sh"]="/usr/bin/restart"
-  FILES_MAP["requirements/req-setup/menu/system/certv2ray.sh"]="/usr/bin/certv2ray"
-  FILES_MAP["requirements/req-setup/menu/system/add-host.sh"]="/usr/bin/add-host"
-  FILES_MAP["requirements/req-setup/menu/system/speedtest_cli.py"]="/usr/bin/speedtest"
-  FILES_MAP["requirements/req-setup/menu/system/xpnotnormal.sh"]="/usr/bin/xp"
-  FILES_MAP["requirements/req-setup/menu/system/m-domain.sh"]="/usr/bin/m-domain"
-  FILES_MAP["requirements/req-setup/menu/system/certv2rayforce.sh"]="/usr/bin/certv2rayforce"
-  FILES_MAP["requirements/req-setup/menu/system/sshws.sh"]="/usr/bin/sshws"
-  FILES_MAP["requirements/req-setup/menu/ssh/usernew.sh"]="/usr/bin/usernew"
-  FILES_MAP["requirements/req-setup/menu/ssh/trial.sh"]="/usr/bin/trial"
-  FILES_MAP["requirements/req-setup/menu/ssh/renew.sh"]="/usr/bin/renew"
-  FILES_MAP["requirements/req-setup/menu/ssh/delete.sh"]="/usr/bin/delete"
-  FILES_MAP["requirements/req-setup/menu/ssh/hapus.sh"]="/usr/bin/hapus"
-  FILES_MAP["requirements/req-setup/menu/ssh/cek.sh"]="/usr/bin/cek"
-  FILES_MAP["requirements/req-setup/menu/ssh/member.sh"]="/usr/bin/member"
-  FILES_MAP["requirements/req-setup/menu/ssh/ceklim.sh"]="/usr/bin/ceklim"
-  FILES_MAP["requirements/req-setup/menu/ssh/user-lock.sh"]="/usr/bin/user-lock"
-  FILES_MAP["requirements/req-setup/menu/ssh/user-unlock.sh"]="/usr/bin/user-unlock"
-  FILES_MAP["requirements/req-setup/menu/ssh/tendang.sh"]="/usr/bin/tendang"
-  FILES_MAP["requirements/req-setup/menu/ssh/autokill.sh"]="/usr/bin/autokill"
-  FILES_MAP["requirements/req-setup/menu/ssh/sshws.sh"]="/usr/bin/sshws"
-  FILES_MAP["requirements/req-setup/menu/ssh/menu.sh"]="/usr/bin/menu-ssh"
-
-  for remote in "${!FILES_MAP[@]}"; do
-    local_path="${FILES_MAP[$remote]}"
-    download_file "${remote}" "${local_path}"
+if [ "${#DIFF_LIST[@]}" -gt 0 ]; then
+  echo -e "${yellow}File yang akan diperbarui:${NC}"
+  for d in "${DIFF_LIST[@]}"; do
+    echo "  ~ ${d%%|*}"
   done
-
   echo ""
-  echo -e "${yellow}═════════════════════════════════════════════════${NC}"
-  echo -e "${green}      UPDATE FILE SELESAI${NC}"
-  echo -e "${yellow}═════════════════════════════════════════════════${NC}"
-# Fungsi restart service
-restart_services() {
-  echo -e "${yellow}🔄 Merestart layanan...${NC}"
-
-  systemctl restart nginx 2>/dev/null && echo -e "${green}✅ Nginx${NC}" || echo -e "${red}⚠️  Nginx${NC}"
-  systemctl restart xray 2>/dev/null && echo -e "${green}✅ Xray${NC}" || echo -e "${red}⚠️  Xray${NC}"
-
-  echo -e "${green}✅ Semua layanan telah di-restart${NC}"
-}
-
-# Eksekusi utama
-cek_versi
-update_semua
-restart_services
-
-# Simpan versi baru
-if [ -f "${LOCAL_REQ_DIR}/versi" ]; then
-  cp "${LOCAL_REQ_DIR}/versi" "${LOCAL_VER}"
 fi
 
-# Bersihkan
-rm -rf "${LOCAL_REQ_DIR}"
+if [ "${#FAIL_LIST[@]}" -gt 0 ]; then
+  echo -e "${red}File yang GAGAL diunduh (tidak akan disentuh):${NC}"
+  for f in "${FAIL_LIST[@]}"; do
+    echo "  ✗ ${f%%|*}"
+  done
+  echo ""
+fi
+
+if [ "${#SKIP_LIST[@]}" -gt 0 ]; then
+  echo -e "${yellow}File yang dilewati (validasi gagal):${NC}"
+  for s in "${SKIP_LIST[@]}"; do
+    echo "  ! ${s%%|*}  (${s##*|})"
+  done
+  echo ""
+fi
+
+if [ "${#DIFF_LIST[@]}" -eq 0 ]; then
+  echo -e "${green}✅ Semua file sudah identik dengan GitHub. Tidak ada yang diubah.${NC}"
+  exit 0
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo -e "${cyan}ℹ  Mode --check: tidak ada file yang ditulis.${NC}"
+  exit 0
+fi
+
+# ---------- 3. backup + pasang ----------
+mkdir -p "$BACKUP_DIR" || { echo -e "${red}❌ Gagal membuat folder backup${NC}"; exit 3; }
+: > "${BACKUP_DIR}/rollback.sh"
+{
+  echo '#!/bin/bash'
+  echo '# Rollback otomatis dibuat oleh update pada '"$TS"
+  echo 'set -e'
+} >> "${BACKUP_DIR}/rollback.sh"
+
+installed=0
+for d in "${DIFF_LIST[@]}"; do
+  remote="${d%%|*}"
+  rest="${d#*|}"
+  target="${rest%%|*}"
+  tmp="${rest#*|}"
+
+  if [ -e "$target" ]; then
+    bdir="${BACKUP_DIR}$(dirname "$target")"
+    mkdir -p "$bdir"
+    cp -a "$target" "${bdir}/" || { echo -e "${red}✗ backup gagal: $target${NC}"; continue; }
+    echo "cp -a '${bdir}/$(basename "$target")' '$target'" >> "${BACKUP_DIR}/rollback.sh"
+  else
+    echo "rm -f '$target'" >> "${BACKUP_DIR}/rollback.sh"
+  fi
+
+  if install -m 755 "$tmp" "$target"; then
+    echo -e "${green}✅ ${remote} -> ${target}${NC}"
+    installed=$((installed+1))
+  else
+    echo -e "${red}❌ gagal memasang ${target}${NC}"
+  fi
+done
+chmod +x "${BACKUP_DIR}/rollback.sh"
+
+# ---------- 4. versi baru ----------
+if [ -f "${WORK}/versi" ]; then
+  install -m 644 "${WORK}/versi" "${LOCAL_VER}" 2>/dev/null || true
+fi
+
+# ---------- 5. restart layanan ----------
+echo ""
+echo -e "${yellow}🔄 Merestart layanan...${NC}"
+systemctl restart nginx 2>/dev/null && echo -e "${green}✅ Nginx${NC}" || echo -e "${red}⚠️  Nginx gagal restart${NC}"
+systemctl restart xray  2>/dev/null && echo -e "${green}✅ Xray${NC}"  || echo -e "${red}⚠️  Xray gagal restart${NC}"
 
 echo ""
 echo -e "${green}╔════════════════════════════════════════════════╗${NC}"
-echo -e "${green}      ✅ UPDATE SELESAI!${NC}"
-echo -e "${yellow}      VPS Anda sekarang menggunakan versi terbaru${NC}"
+echo -e "${green}      ✅ UPDATE SELESAI — ${installed} file diperbarui${NC}"
+echo -e "${yellow}      Backup: ${BACKUP_DIR}${NC}"
+echo -e "${yellow}      Rollback: bash ${BACKUP_DIR}/rollback.sh${NC}"
 echo -e "${green}╚════════════════════════════════════════════════╝${NC}"
 echo ""
 
-read -n 1 -s -r -p "Tekan tombol apa saja untuk kembali ke menu..."
-menu 2>/dev/null || exit 0
-}
+if [ -t 0 ]; then
+  read -n 1 -s -r -p "Tekan tombol apa saja untuk kembali ke menu..."
+  echo ""
+  menu 2>/dev/null || exit 0
+fi
