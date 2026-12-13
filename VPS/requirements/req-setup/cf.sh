@@ -25,34 +25,57 @@ if [ -z "${CF_ID:-}" ] || [ -z "${CF_KEY:-}" ]; then
     exit 1
 fi
 set -euo pipefail
-IP=$(curl -sS ifconfig.me);
+# BUG LAMA: tanpa timeout, `curl` bisa menggantung lama kalau ifconfig.me
+# lambat/diblokir, dan `set -euo pipefail` membuat script mati tanpa pesan.
+IP=$(curl -sS --max-time 10 https://ifconfig.me 2>/dev/null || true)
+if [ -z "$IP" ]; then
+    IP=$(curl -sS --max-time 10 https://api.ipify.org 2>/dev/null || true)
+fi
+if [ -z "$IP" ]; then
+    echo "ERROR: gagal mendapatkan IP publik VPS." >&2
+    exit 1
+fi
 echo "Updating DNS for ${SUB_DOMAIN}..."
-ZONE=$(curl -sLX GET "https://api.cloudflare.com/client/v4/zones?name=${DOMAIN}&status=active" \
+ZONE=$(curl -sLX GET --max-time 20 --connect-timeout 10 "https://api.cloudflare.com/client/v4/zones?name=${DOMAIN}&status=active" \
      -H "X-Auth-Email: ${CF_ID}" \
      -H "X-Auth-Key: ${CF_KEY}" \
      -H "Content-Type: application/json" | jq -r .result[0].id)
 
-RECORD=$(curl -sLX GET "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records?name=${SUB_DOMAIN}" \
+RECORD=$(curl -sLX GET --max-time 20 --connect-timeout 10 "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records?name=${SUB_DOMAIN}" \
      -H "X-Auth-Email: ${CF_ID}" \
      -H "X-Auth-Key: ${CF_KEY}" \
      -H "Content-Type: application/json" | jq -r .result[0].id)
 
-if [[ "${#RECORD}" -le 10 ]]; then
-     RECORD=$(curl -sLX POST "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records" \
+# Cloudflare mengembalikan null (bukan string kosong) jika record tidak ada.
+# Cek eksplisit, jangan pakai heuristik panjang string.
+if [[ -z "$RECORD" || "$RECORD" == "null" ]]; then
+     RECORD=$(curl -sLX POST --max-time 20 --connect-timeout 10 "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records" \
      -H "X-Auth-Email: ${CF_ID}" \
      -H "X-Auth-Key: ${CF_KEY}" \
      -H "Content-Type: application/json" \
      --data '{"type":"A","name":"'${SUB_DOMAIN}'","content":"'${IP}'","ttl":120,"proxied":false}' | jq -r .result.id)
 fi
 
-RESULT=$(curl -sLX PUT "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records/${RECORD}" \
+RESULT=$(curl -sLX PUT --max-time 20 --connect-timeout 10 "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records/${RECORD}" \
      -H "X-Auth-Email: ${CF_ID}" \
      -H "X-Auth-Key: ${CF_KEY}" \
      -H "Content-Type: application/json" \
      --data '{"type":"A","name":"'${SUB_DOMAIN}'","content":"'${IP}'","ttl":120,"proxied":false}')
      
+# BUG LAMA: $RESULT tidak pernah diperiksa. Kalau update DNS gagal (token
+# salah, record terkunci, rate limit), script TETAP menulis /root/domain dan
+# /etc/xray/domain, lalu mencetak "Domain added..". Akibatnya VPS memakai
+# domain yang DNS-nya tidak mengarah ke sana -> semua koneksi TLS gagal dan
+# certbot juga gagal, tanpa petunjuk apa pun.
+if ! printf '%s' "$RESULT" | jq -e '.success == true' >/dev/null 2>&1; then
+    echo "ERROR: Cloudflare menolak pembaruan DNS." >&2
+    printf '%s' "$RESULT" | jq -r '.errors[]? | "  - \(.code): \(.message)"' 2>/dev/null >&2
+    echo "Domain TIDAK ditulis. Periksa CF_ID/CF_KEY dan record ${SUB_DOMAIN}." >&2
+    exit 1
+fi
+
 echo "Host : $SUB_DOMAIN"
-echo $SUB_DOMAIN > /root/domain
+echo "$SUB_DOMAIN" > /root/domain
 echo "IP=$SUB_DOMAIN" > /var/lib/ipvps.conf
 sleep 1
 yellow() { echo -e "\\033[33;1m${*}\\033[0m"; }

@@ -12,7 +12,11 @@ BLUE='\033[1;34m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-IPVPS=$(curl -s ifconfig.me)
+# BUG LAMA: tanpa timeout. Kalau ifconfig.me lambat, menu utama menggantung
+# sebelum sempat tampil. Fallback ke sumber lain + cache lokal.
+IPVPS=$(curl -s --max-time 8 https://ifconfig.me 2>/dev/null)
+[ -z "$IPVPS" ] && IPVPS=$(curl -s --max-time 8 https://api.ipify.org 2>/dev/null)
+[ -z "$IPVPS" ] && IPVPS=$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)
 
 function banner() {
     clear
@@ -87,7 +91,10 @@ function menu_webadmin() {
             # Validasi isi domain
             if [[ -z "$XRAY_DOMAIN" ]]; then
                 echo -e "${RED}❌ Domain Xray tidak ditemukan di /etc/xray/scdomain${NC}"
-                exit 1
+                # Jangan `exit 1`: ini di tengah menu, keluar total membuat
+                # panel webadmin tertutup hanya karena domain belum diisi.
+                read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
+                menu_webadmin
             fi
             
             mkdir -p /var/www/html
@@ -216,21 +223,53 @@ EOF
             echo -e "\n${YELLOW}🔧 Masukkan nama folder yang ingin dijadikan root Caddy (contoh: Website-Tokomard-Panel):${NC}"
             read -p "➤ " FOLDER
 
-            if [ -d "/var/www/html/$FOLDER" ]; then
+            # BUG LAMA: $FOLDER dan $DOMAIN_CUSTOM masuk mentah ke Caddyfile.
+            # Input seperti "evil.com { root * /etc file_server }" menutup blok
+            # dan menyuntik blok Caddy baru yang menyajikan direktori sistem,
+            # lalu `systemctl reload caddy` menerapkannya. Juga ".." pada
+            # FOLDER bisa lolos uji -d dan keluar dari /var/www/html.
+            if ! [[ "$FOLDER" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$FOLDER" == *..* ]]; then
+                echo -e "${RED}❌ Nama folder tidak valid (hanya huruf/angka/titik/strip, tanpa '..').${NC}"
+            elif [ ! -d "/var/www/html/$FOLDER" ]; then
+                echo -e "${RED}❌ Folder /var/www/html/${FOLDER} tidak ditemukan.${NC}"
+            else
                 echo -e "${YELLOW}🌐 Masukkan domain untuk folder ini (contoh: panel.tokomard.store):${NC}"
                 read -p "➤ " DOMAIN_CUSTOM
 
-                echo "${DOMAIN_CUSTOM} {
+                # Validasi domain: label RFC 1123, tanpa spasi/kurung kurawal.
+                if ! [[ "$DOMAIN_CUSTOM" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}$ ]]; then
+                    echo -e "${RED}❌ Domain tidak valid: '${DOMAIN_CUSTOM}'${NC}"
+                    echo -e "${YELLOW}   Contoh benar: panel.tokomard.store${NC}"
+                elif grep -qF "${DOMAIN_CUSTOM} {" /etc/caddy/Caddyfile 2>/dev/null; then
+                    echo -e "${RED}❌ Domain ${DOMAIN_CUSTOM} sudah ada di Caddyfile.${NC}"
+                else
+                    # Backup dulu; kalau caddy menolak config, kembalikan.
+                    CADDY_BK="/root/backup-caddy/Caddyfile.$(date +%Y%m%d-%H%M%S)"
+                    mkdir -p "$(dirname "$CADDY_BK")" 2>/dev/null
+                    cp -a /etc/caddy/Caddyfile "$CADDY_BK" 2>/dev/null
+
+                    echo "${DOMAIN_CUSTOM} {
                       root * /var/www/html/${FOLDER}
                       try_files {path} {path}/ /index.html /index.php
                       php_fastcgi unix//run/php/php7.4-fpm.sock
                       file_server
                  }" >> /etc/caddy/Caddyfile
 
-                systemctl reload caddy
-                echo -e "${GREEN}✅ Domain ${DOMAIN_CUSTOM} sekarang mengarah ke folder /var/www/html/${FOLDER}${NC}"
-            else
-                echo -e "${RED}❌ Folder /var/www/html/${FOLDER} tidak ditemukan.${NC}"
+                    # BUG LAMA: `systemctl reload caddy` dijalankan tanpa cek.
+                    # Kalau Caddyfile tidak valid, reload gagal tapi pesan
+                    # "berhasil" tetap dicetak dan config rusak tertinggal.
+                    if command -v caddy >/dev/null 2>&1 \
+                       && ! caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+                        echo -e "${RED}❌ Caddyfile tidak valid — perubahan dibatalkan.${NC}"
+                        [ -f "$CADDY_BK" ] && cp -a "$CADDY_BK" /etc/caddy/Caddyfile
+                    elif ! systemctl reload caddy 2>/dev/null; then
+                        echo -e "${RED}❌ Gagal reload caddy — perubahan dibatalkan.${NC}"
+                        [ -f "$CADDY_BK" ] && cp -a "$CADDY_BK" /etc/caddy/Caddyfile
+                        systemctl reload caddy 2>/dev/null
+                    else
+                        echo -e "${GREEN}✅ Domain ${DOMAIN_CUSTOM} sekarang mengarah ke folder /var/www/html/${FOLDER}${NC}"
+                    fi
+                fi
             fi
             read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
             menu_webadmin
