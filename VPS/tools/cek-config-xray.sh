@@ -38,6 +38,7 @@ CONFIG="${CONFIG:-/etc/xray/config.json}"
 LOCKED_BACKUP_DIR="${LOCKED_BACKUP_DIR:-/etc/xray/locked_backup}"
 LOCKED_DATE_DIR="${LOCKED_DATE_DIR:-/etc/xray/locked_dates}"
 BACKUP_ROOT="${BACKUP_ROOT:-/root/backup-xray-config}"
+LOG_FILE="${LOG_FILE:-/var/log/xray/akuncontrol.log}"
 
 DO_FIX=0
 ASSUME_YES=0
@@ -74,6 +75,7 @@ for ((i=0; i<${#LINES[@]}; i++)); do
   if [[ "$line" == "##LOCK##" ]] && (( i > 0 )) && is_tag "${LINES[i-1]}"; then
     BROKEN=$((BROKEN+1))
     tag="${LINES[i-1]}"
+    tagkey="${tag#\#}"          # nama file backup memakai tag tanpa '#' 
     echo -e "${red}▸ RUSAK${NC} baris $((i+1)) — tag ${green}${tag}${NC}, marker hilang"
 
     # Cari baris config yatim di bawahnya
@@ -97,11 +99,14 @@ for ((i=0; i<${#LINES[@]}; i++)); do
       fi
       if [ -n "$guess" ]; then
         echo -e "   username tertebak: ${green}${guess}${NC}"
-        bf="${LOCKED_BACKUP_DIR}/${guess}_${tag}.txt"
-        [ -s "$bf" ] && echo -e "   ${green}✅ backup tersedia${NC}" \
-                     || echo -e "   ${yellow}⚠️  tanpa backup${NC} — pulih dari sisa config"
+        bf=""
+        for cand in "${guess}_${tagkey}" "${guess}_${tag}" "${guess}_#${tagkey}"; do
+          [ -z "$bf" ] && [ -s "${LOCKED_BACKUP_DIR}/${cand}.txt" ] && bf="${LOCKED_BACKUP_DIR}/${cand}.txt"
+        done
+        [ -n "$bf" ] && echo -e "   ${green}✅ backup tersedia${NC} (${bf##*/})" \
+                    || echo -e "   ${yellow}⚠️  tanpa backup${NC} — pulih dari sisa config"
         FIXABLE=$((FIXABLE+1))
-        FIX_PLAN+=("${i}|${tag}|${guess}|${orphan}|${orphan_ln}")
+        FIX_PLAN+=("${i}|${tag}|${tagkey}|${guess}|${orphan}|${orphan_ln}")
       else
         echo -e "   ${red}❌ username tidak bisa ditebak${NC} — buat ulang manual"
         UNFIXABLE=$((UNFIXABLE+1))
@@ -170,13 +175,23 @@ echo ""
 fixed=0
 while IFS= read -r entry; do
   [ -z "$entry" ] && continue
-  IFS='|' read -r lock_idx tag user orphan orphan_ln <<< "$entry"
+  IFS='|' read -r lock_idx tag tagkey user orphan orphan_ln <<< "$entry"
 
-  bf="${LOCKED_BACKUP_DIR}/${user}_${tag}.txt"
-  df="${LOCKED_DATE_DIR}/${user}_${tag}.date"
+  # Nama file bisa user_vmess.txt (tag tanpa '#') atau user_#vmess.txt
+  # tergantung versi script yang menulisnya. Cari keduanya.
+  bf=""; df=""
+  for cand in "${user}_${tagkey}" "${user}_${tag}" "${user}_#${tagkey}"; do
+    [ -z "$bf" ] && [ -s "${LOCKED_BACKUP_DIR}/${cand}.txt" ] && bf="${LOCKED_BACKUP_DIR}/${cand}.txt"
+    [ -z "$df" ] && [ -s "${LOCKED_DATE_DIR}/${cand}.date" ] && df="${LOCKED_DATE_DIR}/${cand}.date"
+  done
 
   exp=""
-  [ -s "$df" ] && exp="$(tr -d '[:space:]' < "$df")"
+  [ -n "$df" ] && exp="$(tr -d '[:space:]' < "$df")"
+  # tanggal dari log bila file .date tidak ada
+  if [ -z "$exp" ] && [ -s "$LOG_FILE" ]; then
+    exp="$(grep -F "[$tagkey] $user" "$LOG_FILE" 2>/dev/null | tail -1 \
+           | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1)"
+  fi
   if [ -z "$exp" ] && [[ "$orphan" =~ ([0-9]{4}-[0-9]{2}-[0-9]{2}) ]]; then
     exp="${BASH_REMATCH[1]}"
   fi
