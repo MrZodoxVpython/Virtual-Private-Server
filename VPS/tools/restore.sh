@@ -21,6 +21,9 @@ restore_file() {
     local dst="$2"
     if [ -f "$src" ]; then
         echo "Restore $src -> $dst"
+        # BUG LAMA: tidak ada mkdir -p. Kalau /etc/nginx belum ada (nginx
+        # belum terpasang ulang), cp gagal dan file konfigurasi hilang.
+        mkdir -p "$(dirname "$dst")" 2>/dev/null || true
         cp -f "$src" "$dst"
     else
         echo "File backup $src tidak ditemukan, lewati."
@@ -33,7 +36,11 @@ restore_folder() {
     local dst="$2"
     if [ -d "$src" ]; then
         echo "Restore folder $src -> $dst"
-        cp -r "$src" "$dst"
+        # BUG LAMA: `cp -r "$src" "$dst"` menaruh folder DI DALAM tujuan
+        # (mis. /etc/xray/xray) karena $dst sudah ada. Yang benar: salin
+        # ISI folder sumber ke folder tujuan.
+        mkdir -p "$dst" 2>/dev/null || true
+        cp -a "$src/." "$dst/" 2>/dev/null || echo "[WARN] Sebagian isi $src gagal disalin."
     else
         echo "Folder backup $src tidak ditemukan, lewati."
     fi
@@ -41,17 +48,23 @@ restore_folder() {
 
 # Tentukan path backup folder untuk restore folder besar
 if [ -z "$RESTORE_TIMESTAMP" ]; then
-    # Restore dari folder 'latest'
-    etc_xray_src="$BACKUP_DIR/xray-latest"
-    etc_v2ray_src="$BACKUP_DIR/v2ray-latest"
-    var_lib_src="$BACKUP_DIR/var_lib_latest"
-    opt_src="$BACKUP_DIR/opt_latest"
+    # Restore dari folder 'latest' (symlink yang ditulis backup.sh)
+    etc_xray_src="$BACKUP_DIR/etc_xray-latest"
+    etc_v2ray_src="$BACKUP_DIR/etc_v2ray-latest"
+    var_log_xray_src="$BACKUP_DIR/var_log_xray-latest"
+    home_vps_src="$BACKUP_DIR/home_vps-latest"
+    usr_local_bin_src="$BACKUP_DIR/usr_local_bin-latest"
+    etc_stunnel_src="$BACKUP_DIR/etc_stunnel-latest"
+    systemd_units_src="$BACKUP_DIR/systemd_units-latest"
 else
     # Restore dari folder timestamp
     etc_xray_src="$BACKUP_DIR/etc_xray_$RESTORE_TIMESTAMP"
     etc_v2ray_src="$BACKUP_DIR/etc_v2ray_$RESTORE_TIMESTAMP"
-    var_lib_src="$BACKUP_DIR/var_lib_$RESTORE_TIMESTAMP"
-    opt_src="$BACKUP_DIR/opt_$RESTORE_TIMESTAMP"
+    var_log_xray_src="$BACKUP_DIR/var_log_xray_$RESTORE_TIMESTAMP"
+    home_vps_src="$BACKUP_DIR/home_vps_$RESTORE_TIMESTAMP"
+    usr_local_bin_src="$BACKUP_DIR/usr_local_bin_$RESTORE_TIMESTAMP"
+    etc_stunnel_src="$BACKUP_DIR/etc_stunnel_$RESTORE_TIMESTAMP"
+    systemd_units_src="$BACKUP_DIR/systemd_units_$RESTORE_TIMESTAMP"
 fi
 
 # Restore file-file konfigurasi penting (file tunggal)
@@ -86,15 +99,44 @@ done
 
 # Restore folder besar
 restore_folder "$etc_xray_src" /etc/xray
-restore_folder "$BACKUP_DIR/var_log_xray_$RESTORE_TIMESTAMP" /var/log/xray
+restore_folder "$var_log_xray_src" /var/log/xray
 restore_folder "$etc_v2ray_src" /etc/v2ray
-restore_folder "$BACKUP_DIR/home_vps_$RESTORE_TIMESTAMP" /home/vps
-restore_folder "$BACKUP_DIR/usr_local_bin_$RESTORE_TIMESTAMP" /usr/local/bin
-restore_folder "$BACKUP_DIR/etc_stunnel_$RESTORE_TIMESTAMP" /etc/stunnel
-restore_folder "$BACKUP_DIR/systemd_units_$RESTORE_TIMESTAMP" /etc/systemd/system
+restore_folder "$home_vps_src" /home/vps
+restore_folder "$usr_local_bin_src" /usr/local/bin
+restore_folder "$etc_stunnel_src" /etc/stunnel
+restore_folder "$systemd_units_src" /etc/systemd/system
 
-# Restore folder opsional (latest)
-restore_folder "$var_lib_src" /var/lib
-restore_folder "$opt_src" /opt
+# Validasi config Xray setelah restore. Config yang rusak membuat xray
+# gagal start, dan itu baru terlihat saat service di-restart.
+XRAY_OK=1
+if command -v xray >/dev/null 2>&1 && [ -f /etc/xray/config.json ]; then
+    if ! xray -test -config /etc/xray/config.json >/dev/null 2>&1; then
+        echo "[WARN] /etc/xray/config.json gagal xray -test. Service Xray TIDAK di-restart."
+        XRAY_OK=0
+    fi
+fi
+
+# BUG LAMA: restore selesai tanpa reload/restart. systemd masih memakai unit
+# lama (file unit baru saja ditimpa) dan xray/nginx/stunnel masih jalan dengan
+# config lama, jadi hasil restore tidak berefek sampai reboot manual.
+if [ -d /etc/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+if [ "$XRAY_OK" = "1" ]; then
+    systemctl restart xray >/dev/null 2>&1 || echo "[WARN] Gagal restart xray."
+fi
+systemctl restart stunnel4 >/dev/null 2>&1 || true
+# nginx hanya di-reload bila config-nya lolos uji, supaya nginx tidak mati
+# total gara-gara config hasil restore yang rusak.
+if command -v nginx >/dev/null 2>&1; then
+    if nginx -t >/dev/null 2>&1; then
+        systemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true
+    else
+        echo "[WARN] nginx -t gagal, nginx tidak di-reload."
+    fi
+fi
+systemctl restart ws-dropbear >/dev/null 2>&1 || true
+systemctl restart ws-stunnel >/dev/null 2>&1 || true
 
 echo "[INFO] Restore selesai."

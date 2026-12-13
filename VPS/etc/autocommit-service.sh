@@ -37,6 +37,20 @@ fi
 WATCH_REPOS=("${WATCH_REPOS[@]:-/var/www/html/Website-Tokomard-Panel}")
 ALLOW_PATHS=("${ALLOW_PATHS[@]:-content/}")
 
+# BUG LAMA: `inotifywait` dipakai di watcher tapi tidak pernah diperiksa.
+# Kalau inotify-tools tidak terpasang, service langsung mati dan
+# Restart=on-failure membuatnya restart terus tanpa pesan yang jelas.
+if ! command -v inotifywait >/dev/null 2>&1; then
+    echo "[autocommit] ❌ 'inotifywait' tidak ditemukan."
+    echo "   Pasang dulu: apt-get install -y inotify-tools"
+    echo "   Tidak ada yang diubah."
+    exit 1
+fi
+if ! command -v git >/dev/null 2>&1; then
+    echo "[autocommit] ❌ 'git' tidak ditemukan. Tidak ada yang diubah."
+    exit 1
+fi
+
 # --- user tanpa hak root ---
 if ! id autocommit >/dev/null 2>&1; then
     useradd --system --create-home --shell /usr/sbin/nologin autocommit
@@ -50,6 +64,20 @@ CONF="/etc/xray/autocommit.conf"
 [ -r "$CONF" ] && . "$CONF"
 WATCH_REPOS=("${WATCH_REPOS[@]:-/var/www/html/Website-Tokomard-Panel}")
 ALLOW_PATHS=("${ALLOW_PATHS[@]:-content/}")
+
+# BUG LAMA: kalau salah satu path di WATCH_REPOS tidak ada, inotifywait
+# gagal seketika dan loop berputar tiap 5 detik, membanjiri journal dengan
+# error yang sama. Sekarang path yang tidak ada dibuang lebih dulu; kalau
+# tidak ada yang tersisa, berhenti dengan pesan jelas.
+VALID_REPOS=()
+for r in "${WATCH_REPOS[@]}"; do
+    [ -d "$r" ] && VALID_REPOS+=("$r")
+done
+if [ "${#VALID_REPOS[@]}" -eq 0 ]; then
+    echo "[autocommit] ❌ Tidak ada repo yang valid di WATCH_REPOS: ${WATCH_REPOS[*]}"
+    exit 1
+fi
+WATCH_REPOS=("${VALID_REPOS[@]}")
 
 while true; do
     inotifywait -r -q -e modify,create,delete,move "${WATCH_REPOS[@]}" || sleep 5
@@ -84,7 +112,12 @@ Restart=on-failure
 RestartSec=10
 NoNewPrivileges=true
 PrivateTmp=true
+# BUG LAMA: ProtectSystem=full membuat SELURUH /usr, /boot, /etc read-only.
+# Watcher ini justru harus MENULIS ke <repo>/.git saat commit. Kalau repo
+# berada di bawah path yang dilindungi, `git commit` gagal diam-diam
+# (diabaikan oleh `|| true`). Path repo dibuka kembali secara eksplisit.
 ProtectSystem=full
+ReadWritePaths=${WATCH_REPOS[*]}
 
 [Install]
 WantedBy=multi-user.target

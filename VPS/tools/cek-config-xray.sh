@@ -251,17 +251,23 @@ echo -e "${cyan}─── HASIL ───${NC}"
 echo -e "  dipulihkan: ${green}${fixed}${NC}"
 
 # Validasi dengan xray bila tersedia (jq TIDAK dipakai: config ini bukan JSON valid)
-# CATATAN: `xray run -test` mengembalikan exit 23 walau config VALID,
-# jadi exit code tidak bisa dipakai. Deteksi lewat pesan error saja.
+# CATATAN: klaim lama "exit 23 walau config VALID" TIDAK BENAR. Diuji pada
+# Xray 25.9.11: config berkomentar yang sehat -> exit 0, config rusak ->
+# exit 23. Jadi exit code dipakai sebagai penentu utama, dan deteksi teks
+# hanya sebagai cadangan untuk versi xray lain yang berperilaku beda.
 if command -v xray >/dev/null 2>&1; then
   xout="$(xray run -test -config "$CONFIG" 2>&1)"
-  if printf '%s' "$xout" | grep -qi 'failed to load\|failed to decode\|invalid character'; then
-    echo -e "  xray -test: ${red}❌ GAGAL — kembalikan backup!${NC}"
+  xrc=$?
+  xbad=0
+  [ "$xrc" -ne 0 ] && xbad=1
+  printf '%s' "$xout" | grep -qi 'failed to load\|failed to decode\|invalid character' && xbad=1
+  if [ "$xbad" -eq 1 ]; then
+    echo -e "  xray -test: ${red}❌ GAGAL (exit ${xrc}) — kembalikan backup!${NC}"
     printf '%s\n' "$xout" | grep -i 'failed\|invalid' | head -3 | sed 's/^/    /'
     echo -e "${yellow}  cp -a '${BK}/config.json' '$CONFIG'${NC}"
     exit 1
   else
-    echo -e "  xray -test: ${green}✅ lolos${NC}"
+    echo -e "  xray -test: ${green}✅ lolos (exit ${xrc})${NC}"
   fi
 fi
 

@@ -93,14 +93,20 @@ if ! grep -q 'GITHUB_BASE=' "${WORK}/update" \
   echo -e "${red}❌ Isi tidak mirip updater VPS. Tidak ada yang diubah.${NC}"
   exit 3
 fi
-NEW_ENTRIES="$(grep -cE '^[[:space:]]+"[^"]+\|/' "${WORK}/update")"
+NEW_ENTRIES="$(grep -cE '^[[:space:]]+"[^"]+\|/' "${WORK}/update" 2>/dev/null)"
+NEW_ENTRIES="${NEW_ENTRIES:-0}"
 echo -e "${green}    ✅ script valid, ${NEW_ENTRIES} entry file${NC}"
 
 # ---------- 3. bandingkan ----------
 echo -e "${yellow}[3/5] Membandingkan dengan yang terpasang...${NC}"
 NEW_SHA="$(sha256sum "${WORK}/update" | awk '{print $1}')"
 OLD_SHA="$(sha256sum "$TARGET" 2>/dev/null | awk '{print $1}')"
-OLD_ENTRIES="$(grep -cE '^[[:space:]]+"[^"]+\|/' "$TARGET" 2>/dev/null || echo 0)"
+# BUG LAMA: `grep -c ... || echo 0`. grep -c mencetak "0" LALU keluar
+# dengan status 1 saat tidak ada yang cocok, sehingga `|| echo 0` menambah
+# "0" kedua -> variabel berisi "0\n0" -> `[ "$FINAL_ENTRIES" -gt "$OLD_ENTRIES" ]`
+# gagal dengan "integer expression expected" di akhir script.
+OLD_ENTRIES="$(grep -cE '^[[:space:]]+"[^"]+\|/' "$TARGET" 2>/dev/null)"
+OLD_ENTRIES="${OLD_ENTRIES:-0}"
 echo -e "    terpasang : ${OLD_SHA:-<tidak ada>} (${OLD_ENTRIES} entry)"
 echo -e "    GitHub    : ${NEW_SHA} (${NEW_ENTRIES} entry)"
 
@@ -146,7 +152,8 @@ mkdir -p "$CANON_DIR" 2>/dev/null && \
 # ---------- 5. verifikasi ----------
 echo -e "${yellow}[5/5] Verifikasi...${NC}"
 FINAL_SHA="$(sha256sum "$TARGET" | awk '{print $1}')"
-FINAL_ENTRIES="$(grep -cE '^[[:space:]]+"[^"]+\|/' "$TARGET")"
+FINAL_ENTRIES="$(grep -cE '^[[:space:]]+"[^"]+\|/' "$TARGET" 2>/dev/null)"
+FINAL_ENTRIES="${FINAL_ENTRIES:-0}"
 if [ "$FINAL_SHA" != "$NEW_SHA" ]; then
   echo -e "${red}❌ Checksum setelah pasang tidak cocok!${NC}"
   [ -e "${BK}/update" ] && echo -e "${yellow}   Rollback: cp -a '${BK}/update' '$TARGET'${NC}"
