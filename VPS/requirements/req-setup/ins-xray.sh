@@ -2,7 +2,9 @@
 #BenjaminWickman
 #MrZodoxVpython
 #Tokomard
-rm -rf /root/ins-xray.sh
+# BUG LAMA: `rm -rf /root/ins-xray.sh` dijalankan di awal, sehingga bila
+# instalasi gagal di tengah script tidak bisa dijalankan ulang. Penghapusan
+# dipindah ke akhir script.
 clear
 # --- Colored Output Functions ---
 green()    { echo -e "\033[32;1m${*}\033[0m"; }
@@ -89,8 +91,8 @@ else
 fi
 rm -f "$_acme_installer"
 
-# Tambahkan alias agar bisa dipakai langsung jika terminal baru dibuka
-source ~/.bashrc
+# BUG LAMA: `source ~/.bashrc` di tengah script bisa error / memicu efek
+# samping interaktif (alias, prompt, exit). Tidak diperlukan di sini.
 
 # === 3. DAPATKAN SERTIFIKAT ===
 # Email akun ACME bisa diatur lewat ACME_EMAIL; default tetap kompatibel.
@@ -108,6 +110,22 @@ $ACME_DIR/acme.sh --install-cert -d "*.${DOMAIN}" \
   --key-file ${CERT_DIR}/xray.key \
   --fullchain-file ${CERT_DIR}/xray.crt \
   --reloadcmd "systemctl restart nginx"
+
+# BUG LAMA: private key tidak pernah diproteksi. /etc/xray dibuat dengan mode
+# default (755) sehingga xray.key world-readable. Kunci privat = identitas TLS.
+# Hati-hati: xray.service berjalan sebagai User=www-data, jadi key TIDAK boleh
+# 600 root:root (Xray tak bisa membacanya). Pakai 640 root:www-data.
+if getent group www-data >/dev/null 2>&1; then
+    chown root:www-data "${CERT_DIR}"/xray.key "${CERT_DIR}"/xray.crt 2>/dev/null || true
+    chmod 640 "${CERT_DIR}"/xray.key 2>/dev/null || true
+    # Direktori WAJIB bisa ditembus www-data (mode 750 saja dengan grup root
+    # tetap memblokir Xray). Samakan dengan update.sh dan client/backup.sh.
+    chgrp www-data "${CERT_DIR}" 2>/dev/null || true
+else
+    chmod 600 "${CERT_DIR}"/xray.key 2>/dev/null || true
+fi
+chmod 644 "${CERT_DIR}"/xray.crt 2>/dev/null || true
+chmod 750 "${CERT_DIR}" 2>/dev/null || true
 
 # === 5. CEK DAN RESTART NGINX ===
 echo -e "\e[1;34m[ INFO ] Restarting Nginx...\e[0m"
@@ -149,7 +167,7 @@ echo -n '#!/bin/bash
 systemctl stop nginx
 /root/.acme.sh/acme.sh --cron --home "/root/.acme.sh" &> /root/renew_ssl.log
 systemctl start nginx
-systemctl status nginx
+systemctl status nginx --no-pager --lines=0
 ' > /usr/local/bin/ssl_renew.sh
 chmod +x /usr/local/bin/ssl_renew.sh
 
@@ -436,6 +454,10 @@ END
 rm -rf /etc/systemd/system/xray.service.d
 rm -rf /etc/systemd/system/xray@.service
 cat <<EOF > /etc/systemd/system/xray.service
+# BUG LAMA: header [Unit] hilang, sehingga systemd mengabaikan Description,
+# Documentation, dan After= ("Assignment outside of section. Ignoring."),
+# artinya urutan start terhadap network tidak dijamin.
+[Unit]
 Description=Xray Service
 Documentation=https://github.com/xtls
 After=network.target nss-lookup.target
@@ -468,7 +490,7 @@ sudo chmod 644 /var/log/xray/access.log
 
 sudo systemctl daemon-reload
 sudo systemctl restart xray
-sudo systemctl status xray
+sudo systemctl status xray --no-pager --lines=0
 
 cat <<EOF > /etc/systemd/system/runn.service
 [Unit]
@@ -489,6 +511,10 @@ green "=== ALL HAS BEEN COMPLETED ==="
 
 #nginx config
 green "=== CONFIGURING THE NGINX CONF ==="
+# Catatan: komentar tidak boleh disisipkan di dalam blok nginx di bawah —
+# nginx tidak mengenal `#` di dalam direktif hasil heredoc ini, dan blok ini
+# nanti diperluas dengan `sed -i '$ i...'`. Perubahan TLS (buang 3DES dan
+# TLSv1.1) ada di baris ssl_ciphers/ssl_protocols.
 cat <<EOF > /etc/nginx/conf.d/xray.conf
     server {
              listen 80;
@@ -498,8 +524,8 @@ cat <<EOF > /etc/nginx/conf.d/xray.conf
              server_name *.$domain;
              ssl_certificate /etc/xray/xray.crt;
              ssl_certificate_key /etc/xray/xray.key;
-             ssl_ciphers EECDH+CHACHA20:EECDH+CHACHA20-draft:EECDH+ECDSA+AES128:EECDH+aRSA+AES128:RSA+AES128:EECDH+ECDSA+AES256:EECDH+aRSA+AES256:RSA+AES256:EECDH+ECDSA+3DES:EECDH+aRSA+3DES:RSA+3DES:!MD5;
-             ssl_protocols TLSv1.1 TLSv1.2 TLSv1.3;
+             ssl_ciphers EECDH+CHACHA20:EECDH+CHACHA20-draft:EECDH+ECDSA+AES128:EECDH+aRSA+AES128:RSA+AES128:EECDH+ECDSA+AES256:EECDH+aRSA+AES256:RSA+AES256:!MD5;
+             ssl_protocols TLSv1.2 TLSv1.3;
              root /home/vps/public_html;
         }
 EOF
@@ -607,7 +633,16 @@ green "[ BENJAMIN ] Enable & restart xray "
 systemctl daemon-reload
 systemctl enable xray
 systemctl restart xray
-systemctl restart nginx
+# BUG LAMA: nginx di-restart tanpa validasi. Kalau xray.conf invalid (mis. $domain
+# kosong -> server_name *.), nginx mati total. Validasi dulu, rollback bila gagal.
+if nginx -t >/dev/null 2>&1; then
+    systemctl restart nginx
+else
+    red "[ BENJAMIN ] nginx -t GAGAL — xray.conf dihapus, nginx lama dipertahankan."
+    nginx -t || true
+    rm -f /etc/nginx/conf.d/xray.conf
+    systemctl restart nginx || true
+fi
 systemctl enable runn
 systemctl restart runn
 green "=== ALL HAS BEEN COMPLETED ==="

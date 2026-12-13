@@ -98,7 +98,7 @@ systemctl daemon-reexec
 systemctl daemon-reload
 systemctl enable xolpanel
 systemctl start xolpanel
-systemctl status xolpanel
+systemctl status xolpanel --no-pager --lines=0
 
 # Verifikasi apakah service berjalan
 if systemctl is-active --quiet xolpanel; then

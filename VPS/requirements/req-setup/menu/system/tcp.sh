@@ -17,6 +17,9 @@ github="https://raw.githubusercontent.com/chiakge/Linux-NetSpeed/master"
 
 Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Red_background_prefix="\033[41;37m" && Font_color_suffix="\033[0m"
 Info="${Green_font_prefix}[info]${Font_color_suffix}"
+# BUG LAMA: blok detele_kernel memakai ${NC} padahal NC tidak pernah
+# didefinisikan -> yang tercetak literal kosong. Samakan dengan suffix warna.
+NC="${Font_color_suffix}"
 
 # --- fetch_run: unduh script lalu jalankan, dengan verifikasi (fail-closed) ---
 # Dulu: `bash <(wget -qO- URL)` -> kalau 404, bash mengeksekusi HTML error.
@@ -45,8 +48,44 @@ fetch_run() {
 Error="${Red_font_prefix}[error]${Font_color_suffix}"
 Tip="${Green_font_prefix}[note]${Font_color_suffix}"
 
+# Setel nilai sysctl secara IDEMPOTEN.
+# BUG LAMA: semua fungsi akselerasi di bawah memakai `echo ... >> /etc/sysctl.conf`.
+# Setiap kali user memilih opsi (dan tiap kali remove_all -> startbbr dipanggil),
+# baris yang sama ditambahkan lagi. Karena sysctl memakai nilai TERAKHIR,
+# hasil akhir bergantung pada urutan append, bukan pada pilihan terakhir, dan
+# `sysctl -p` mencetak puluhan baris duplikat.
+sysctl_set() {
+	local key="$1" val="$2" file="/etc/sysctl.conf"
+	local re_key="${key//./\\.}"
+	touch "$file"
+	if grep -qE "^[[:space:]]*${re_key}[[:space:]]*=" "$file"; then
+		sed -i -E "s|^[[:space:]]*${re_key}[[:space:]]*=.*|${key}=${val}|" "$file"
+	else
+		printf '%s=%s\n' "$key" "$val" >> "$file"
+	fi
+}
+
 #安装BBR内核
 installbbr(){
+	# ---------------------------------------------------------------------
+	# PERINGATAN: fungsi ini memasang kernel 4.11.8 (rilis 2017, EOL) beserta
+	# libssl1.1 dari Debian 10. Kernel EOL tidak menerima patch keamanan dan
+	# bisa saja tidak kompatibel dengan driver/CPU/VPS modern.
+	#
+	# BBR sudah menjadi bagian kernel Linux sejak 4.9. Di Debian/Ubuntu modern
+	# (kernel 5.x/6.x) TIDAK PERLU memasang kernel kustom: cukup pilih opsi
+	# "启用BBR" (startbbr) yang hanya menulis sysctl.
+	# ---------------------------------------------------------------------
+	if [ "${ALLOW_LEGACY_KERNEL:-0}" != "1" ]; then
+		echo -e "${Red_font_prefix}[error]${Font_color_suffix} Pemasangan kernel legacy 4.11.8 dinonaktifkan."
+		echo -e "${Tip} Kernel ini EOL (2017) dan tidak lagi menerima patch keamanan."
+		echo -e "${Tip} Gunakan menu '启用BBR' (BBR bawaan kernel) — cukup, tanpa ganti kernel."
+		echo -e "${Tip} Bila Anda benar-benar butuh kernel ini, jalankan:"
+		echo -e "      ALLOW_LEGACY_KERNEL=1 $0"
+		read -rp "Ketik LEGACY untuk tetap melanjutkan, atau Enter untuk batal: " _lg
+		[ "$_lg" = "LEGACY" ] || { echo -e "${Tip} Dibatalkan."; return 1; }
+	fi
+
 	kernel_version="4.11.8"
 	if [[ "${release}" == "centos" ]]; then
 		rpm --import ${github}/bbr/${release}/RPM-GPG-KEY-elrepo.org
@@ -167,22 +206,21 @@ installlot(){
 startbbr(){
 	remove_all
 	if [[ `echo ${kernel_version} | awk -F'.' '{print $1}'` -ge "5" ]]; then
-		echo "net.core.default_qdisc=cake" >> /etc/sysctl.conf
-		echo "net.ipv4.tcp_congestion_control=bbr" >> /etc/sysctl.conf
+		sysctl_set net.core.default_qdisc cake
 	else
-		echo "net.core.default_qdisc=fq" >> /etc/sysctl.conf
-		echo "net.ipv4.tcp_congestion_control=bbr" >> /etc/sysctl.conf
+		sysctl_set net.core.default_qdisc fq
 	fi
-	sysctl -p
+	sysctl_set net.ipv4.tcp_congestion_control bbr
+	sysctl -p >/dev/null
 	echo -e "${Info}BBR started successfully!"
 }
 
 #启用BBRplus
 startbbrplus(){
 	remove_all
-	echo "net.core.default_qdisc=fq" >> /etc/sysctl.conf
-	echo "net.ipv4.tcp_congestion_control=bbrplus" >> /etc/sysctl.conf
-	sysctl -p
+	sysctl_set net.core.default_qdisc fq
+	sysctl_set net.ipv4.tcp_congestion_control bbrplus
+	sysctl -p >/dev/null
 	echo -e "${Info}BBRplus started successfully!"
 }
 
@@ -227,9 +265,9 @@ startbbrmod(){
 	fi
 	
 
-	echo "net.core.default_qdisc=fq" >> /etc/sysctl.conf
-	echo "net.ipv4.tcp_congestion_control=tsunami" >> /etc/sysctl.conf
-	sysctl -p
+	sysctl_set net.core.default_qdisc fq
+	sysctl_set net.ipv4.tcp_congestion_control tsunami
+	sysctl -p >/dev/null
     cd .. && rm -rf bbrmod
 	echo -e "${Info}The modified version of BBR started successfully!"
 }
@@ -276,9 +314,9 @@ startbbrmod_nanqinlang(){
 	fi
 	
 
-	echo "net.core.default_qdisc=fq" >> /etc/sysctl.conf
-	echo "net.ipv4.tcp_congestion_control=nanqinlang" >> /etc/sysctl.conf
-	sysctl -p
+	sysctl_set net.core.default_qdisc fq
+	sysctl_set net.ipv4.tcp_congestion_control nanqinlang
+	sysctl -p >/dev/null
 	echo -e "${Info}The modified version of BBR started successfully！"
 }
 
@@ -505,34 +543,52 @@ esac
 
 #删除多余内核
 detele_kernel(){
+	# Kernel yang SEDANG BERJALAN tidak boleh dihapus, apa pun isi
+	# ${kernel_version}. Dulu filter hanya mengecualikan 4.11.8; kalau VPS
+	# berjalan di kernel lain, semua paket lain (termasuk kernel aktif)
+	# ikut di-purge -> sistem tidak bisa boot.
+	local running_kver running_pkgs
+	running_kver="$(uname -r)"
+
 	if [[ "${release}" == "centos" ]]; then
-		rpm_total=`rpm -qa | grep kernel | grep -v "${kernel_version}" | grep -v "noarch" | wc -l`
-		if [ "${rpm_total}" -gt 1 ]; then
-			echo -e "Detected ${rpm_total} remaining cores, starting to uninstall..."
-for((integer = 1; integer <= ${rpm_total}; integer++)); do
-rpm_del=`rpm -qa | grep kernel | grep -v "${kernel_version}" | grep -v "noarch" | head -${integer}`
-echo -e "Starting unloading ${rpm_del} kernel..."
-rpm --nodeps -e ${rpm_del}
-echo -e "uninstall ${rpm_del} kernel uninstall complete, continue..."
-done
-echo --nodeps -e "The kernel is unloaded, continue..."
-else
-echo -e "Incorrect number of cores detected, please check!" && exit 1
+		running_pkgs="kernel-${running_kver} kernel-core-${running_kver} kernel-modules-${running_kver}"
+		local del_list
+		del_list="$(rpm -qa 2>/dev/null | grep -E '^kernel(-core|-modules|-devel)?-' \
+			| grep -vxF -f <(printf '%s\n' $running_pkgs) \
+			| grep -v "${kernel_version}" | grep -v 'noarch' | sort -u)"
+		if [ -z "$del_list" ]; then
+			echo -e "${Info}Tidak ada kernel lama yang perlu dihapus.${NC}"
+			return 0
 		fi
+		echo -e "Kernel lama yang akan dihapus:"
+		printf '  %s\n' $del_list
+		local k
+		for k in $del_list; do
+			echo -e "Uninstalling ${k} ..."
+			rpm --nodeps -e "$k" || echo -e "${Error}Gagal menghapus ${k}${NC}"
+		done
+		echo -e "${Info}Kernel lama selesai dihapus.${NC}"
 	elif [[ "${release}" == "debian" || "${release}" == "ubuntu" ]]; then
-		deb_total=`dpkg -l | grep linux-image | awk '{print $2}' | grep -v "${kernel_version}" | wc -l`
-		if [ "${deb_total}" -gt 1 ]; then
-			echo -e "Detected ${deb_total} remaining kernels, starting to uninstall..."
-for((integer = 1; integer <= ${deb_total}; integer++)); do
-deb_del=`dpkg -l|grep linux-image | awk '{print $2}' | grep -v "${kernel_version}" | head -${integer}`
-echo -e "Beginning to uninstall ${deb_del} kernel..."
-apt-get purge -y ${deb_del}
-echo -e "uninstall ${deb_del} kernel uninstall complete, continue..."
-done
-echo -e "The kernel has been uninstalled, continue..."
-else
-echo -e "Incorrect number of cores detected, please check!" && exit 1
+		# Kecualikan SEMUA paket yang mengandung versi kernel yang sedang
+		# berjalan (nama bisa -amd64, -generic, -kvm, dst). Dulu filter hanya
+		# membuang paket yang PERSIS sama dengan ${kernel_version}.
+		local del_list
+		del_list="$(dpkg-query -W -f='${Package}\n' 'linux-image-*' 2>/dev/null \
+			| grep -vF "$running_kver" \
+			| grep -vF "$kernel_version" \
+			| grep -v -- '-dbg$' | grep -v -- '-unsigned$' | sort -u)"
+		if [ -z "$del_list" ]; then
+			echo -e "${Info}Tidak ada kernel lama yang perlu dihapus.${NC}"
+			return 0
 		fi
+		echo -e "Kernel lama yang akan dihapus:"
+		printf '  %s\n' $del_list
+		local k
+		for k in $del_list; do
+			echo -e "Purging ${k} ..."
+			apt-get purge -y "$k" || echo -e "${Error}Gagal menghapus ${k}${NC}"
+		done
+		echo -e "${Info}Kernel lama selesai dihapus.${NC}"
 	fi
 }
 
@@ -704,7 +760,12 @@ check_status(){
 		kernel_status="BBRplus"
 	elif [[ ${kernel_version} = "3.10.0" || ${kernel_version} = "3.16.0" || ${kernel_version} = "3.2.0" || ${kernel_version} = "4.8.0" || ${kernel_version} = "3.13.0"  || ${kernel_version} = "2.6.32" || ${kernel_version} = "4.9.0" ]]; then
 		kernel_status="Lotserver"
-	elif [[ `echo ${kernel_version} | awk -F'.' '{print $1}'` == "4" ]] && [[ `echo ${kernel_version} | awk -F'.' '{print $2}'` -ge 9 ]] || [[ `echo ${kernel_version} | awk -F'.' '{print $1}'` -ge "5" ]]; then
+	elif { [[ "$(echo "${kernel_version}" | awk -F'.' '{print $1}')" == "4" ]] \
+	       && [[ "$(echo "${kernel_version}" | awk -F'.' '{print $2}')" -ge 9 ]]; } \
+	     || [[ "$(echo "${kernel_version}" | awk -F'.' '{print $1}')" -ge 5 ]]; then
+		# Kurung kurawal dibuat eksplisit: dulu `A && B || C` mengandalkan
+		# precedence kiri-ke-kanan bash. Kebetulan benar, tapi mudah rusak
+		# saat diedit.
 		kernel_status="BBR"
 	else 
 		kernel_status="noinstall"

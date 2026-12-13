@@ -53,15 +53,22 @@ service cron restart
 
 #tambahan port openssh
 cd
-echo "Port 2222" >> /etc/ssh/sshd_config
-echo "Port 2269" >> /etc/ssh/sshd_config
+# Idempoten: dulu dua baris `echo "Port ..." >> sshd_config` menumpuk setiap
+# kali skrip dijalankan ulang. sshd tetap start (port duplikat diabaikan),
+# tapi config jadi kotor dan sulit diaudit.
+grep -qE '^Port[[:space:]]+2222$' /etc/ssh/sshd_config || echo "Port 2222" >> /etc/ssh/sshd_config
+grep -qE '^Port[[:space:]]+2269$' /etc/ssh/sshd_config || echo "Port 2269" >> /etc/ssh/sshd_config
 sed -i 's/#AllowTcpForwarding yes/AllowTcpForwarding yes/g' /etc/ssh/sshd_config
 service ssh restart
 service sshd restart
 
 #konfigurasi slowdns
-rm -rf /etc/slowdns
-mkdir -m 755 /etc/slowdns
+# JANGAN `rm -rf /etc/slowdns`: direktori itu berisi server.key/server.pub.
+# Dulu dihapus di awal setiap run, sehingga (a) keypair lama hilang dan semua
+# config client jadi tidak valid, dan (b) bila unduhan gagal, seluruh setelan
+# SlowDNS ikut lenyap. Cukup pastikan direktorinya ada; file biner ditimpa
+# hanya setelah unduhan terverifikasi (_sd_fetch).
+mkdir -p -m 755 /etc/slowdns
 # Unduh ke temp + verifikasi. Dulu `wget -q -O <path>` tanpa cek: 404/koneksi
 # putus menulis file kosong/HTML, lalu `chmod +x` dan `-gen-key` gagal samar.
 _sd_fetch() {

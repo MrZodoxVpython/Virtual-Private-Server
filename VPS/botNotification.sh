@@ -26,10 +26,15 @@ send_notification() {
         echo "[notify] TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diset — notifikasi dilewati." >&2
         return 0
     fi
-    curl -s -X POST "https://api.telegram.org/bot${TOKEN}/sendMessage" \
+    # BUG LAMA: tanpa timeout, pemanggil menggantung bila Telegram lambat/diblokir.
+    curl -s --connect-timeout 5 --max-time 15 \
+        -X POST "https://api.telegram.org/bot${TOKEN}/sendMessage" \
         -d chat_id="${CHAT_ID}" \
         -d text="$message" \
-        -d parse_mode="HTML" >/dev/null
+        -d parse_mode="HTML" >/dev/null 2>&1 || {
+            echo "[notify] gagal mengirim notifikasi Telegram." >&2
+            return 1
+        }
 }
 
 # Catatan: file ini adalah LIBRARY, bukan installer.

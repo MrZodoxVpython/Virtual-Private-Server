@@ -108,11 +108,15 @@ else
 fi
 
 # --- Recheck Headers ---
+# Dulu: kalau paket header tidak ada, script MENGHAPUS DIRINYA lalu exit.
+# Di banyak VPS (OpenVZ/LXC, kernel custom) nama paket header berbeda,
+# jadi installer mati sebelum memasang apa pun dan tidak bisa diulang.
+# Header hanya dibutuhkan untuk build modul kernel (opsional) -> peringatan saja.
 ttet=$(uname -r)
 ReqPKG="linux-headers-$ttet"
 if ! dpkg -s "$ReqPKG" >/dev/null 2>&1; then
-  rm /root/install-setup.sh >/dev/null 2>&1
-  exit
+  echo -e "[ ${yell}WARN${NC} ] Paket $ReqPKG tidak tersedia. Dilewati (tidak wajib)."
+  echo -e "[ ${yell}WARN${NC} ] Bila perlu modul kernel, pasang manual lalu reboot."
 else
   clear
 fi
@@ -139,7 +143,8 @@ sleep 2
 
 # --- Prepare Domain Setup ---
 mkdir -p /var/lib/ >/dev/null 2>&1
-echo "IP=" >> /var/lib/ipvps.conf
+# Idempoten: dulu `echo "IP=" >>` menumpuk baris kosong tiap instalasi.
+grep -q '^IP=' /var/lib/ipvps.conf 2>/dev/null || echo "IP=" >> /var/lib/ipvps.conf
 
 clear
 # Warna
@@ -174,7 +179,17 @@ if [ "$dns" = "1" ]; then
   fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/cf.sh" /root/cf.sh && chmod +x /root/cf.sh && ( cd /root && ./cf.sh )
 elif [ "$dns" = "2" ]; then
   read -rp "Enter Your Domain / Masukan Domain : " dom
-  echo "IP=$dom" > /var/lib/ipvps.conf
+  # BUG LAMA: dulu `echo "IP=$dom"` menulis DOMAIN ke kolom IP. File ini
+  # dibaca sebagai sumber alamat IP oleh menu.sh/usernew.sh/cf.sh, sehingga
+  # output akun menampilkan domain di kolom "IP" dan deteksi IP berikutnya
+  # ikut salah. Simpan IP publik yang sebenarnya + domain di kunci terpisah.
+  _pubip="$(curl -fsSL --connect-timeout 8 --max-time 15 https://ipv4.icanhazip.com 2>/dev/null | tr -d '[:space:]')"
+  [ -z "$_pubip" ] && _pubip="$(curl -fsSL --connect-timeout 8 --max-time 15 https://api.ipify.org 2>/dev/null | tr -d '[:space:]')"
+  if printf '%s' "$_pubip" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+    printf 'IP=%s\nDOMAIN=%s\n' "$_pubip" "$dom" > /var/lib/ipvps.conf
+  else
+    printf 'DOMAIN=%s\n' "$dom" > /var/lib/ipvps.conf
+  fi
   for path in /root/scdomain /etc/xray/scdomain /etc/xray/domain /etc/v2ray/domain /root/domain; do
     echo "$dom" > "$path"
   done

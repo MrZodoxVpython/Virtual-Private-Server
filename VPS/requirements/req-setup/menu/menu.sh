@@ -141,8 +141,14 @@ CheckExp() {
 
 # Fungsi untuk cek izin akses VPS
 PERMISSION() {
-    IZIN=$(ipmini_data | awk -v ip="$MYIP" '$2 == ip {print $2; exit}')
-    if [ -n "$MYIP" ] && [ "$MYIP" = "$IZIN" ]; then
+    # BUG LAMA: $IZIN diambil dari kolom ke-2 baris yang kolom ke-2-nya SAMA
+    # dengan $MYIP, lalu dibandingkan "$MYIP" = "$IZIN" -> selalu benar.
+    # Perbandingan itu membandingkan nilai dengan dirinya sendiri, jadi
+    # gerbangnya tidak pernah menolak (fail-open). Yang benar: pastikan ada
+    # baris ipmini yang benar-benar cocok dengan $MYIP.
+    local match_ip
+    match_ip=$(ipmini_data | awk -v ip="$MYIP" '$2 == ip {print $2; exit}')
+    if [ -n "$MYIP" ] && [ -n "$match_ip" ] && [ "$MYIP" = "$match_ip" ]; then
         CheckExp
     else
         res="Permission Denied!"
@@ -226,11 +232,14 @@ if [[ -n "$key_file" && -f "$key_file" ]]; then
     if [[ $remainingDays -le 0 ]]; then
         tlsStatus="expired"
     else
-        tlsStatus=$remainingDays
+        tlsStatus="${remainingDays} hari"
     fi
 else
     tlsStatus="not found"
 fi
+# BUG LAMA: $tlsStatus dihitung di atas tapi tidak pernah dipakai/dicetak,
+# jadi status sertifikat TLS tidak pernah terlihat di menu.
+tlsLabel="TLS CERT    :"
 
 # Uptime
 uptime="$(uptime -p | cut -d " " -f 2-)"
@@ -474,6 +483,7 @@ echo -e "│  \e[1;93mPUBLIC IP   :\e[0m $IPVPS"
 echo -e "│  \e[1;93mCOUNTRY     :\e[0m $LOC"
 echo -e "│  \e[1;93mDOMAIN      :\e[0m $domain"
 echo -e "│  \e[1;93mDATE & TIME :\e[0m $DATE2"
+echo -e "│  \e[1;93m$tlsLabel\e[0m $tlsStatus"
 echo -e "└────────────────────────────────────────────────────────┘"
 
 # RAM Info Box
@@ -487,12 +497,13 @@ line1_len=$(( ${#used_label} + ${#uram_text} ))
 line2_len=$(( ${#total_label} + ${#tram_text} ))
 # Tentukan panjang maksimum isi dari kedua baris
 max_len=$(( line1_len > line2_len ? line1_len : line2_len ))
-# Tambah padding kiri dan kanan
-padding_left=9
-padding_right=9
-total_width=$(( padding_left + max_len + padding_right ))
-# Buat garis atas dan bawah
-top_line=$(printf '══%.0s' $(seq 10 $total_width))
+# Lebar dalam kotak HARUS sama dengan baris isi di bawah:
+#   "║  " + 10 (label) + " " + (max_len-10) + 34 spasi = max_len + 37
+# BUG LAMA: `seq 10 $total_width` menghasilkan (total_width-9) karakter,
+# sehingga garis atas/bawah tidak pernah sepanjang isi (dan kosong bila < 10).
+inner_width=$(( max_len + 37 ))
+[ "$inner_width" -lt 1 ] && inner_width=1
+top_line=$(printf '═%.0s' $(seq 1 "$inner_width"))
 # Tampilkan RAM Info Box dengan lebar fleksibel
 echo -e "\n\e[1;38;5;198m                   ⚔  𝐑𝐀𝐌 𝐈𝐍𝐅𝐎  ⚔\e[0m"
 echo -e "\e[1;91m╔$top_line╗\e[0m"

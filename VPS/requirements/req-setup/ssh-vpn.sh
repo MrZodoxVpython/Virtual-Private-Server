@@ -7,6 +7,13 @@ yellow()   { echo -e "\033[33;1m${*}\033[0m"; }
 tyblue()   { echo -e "\033[36;1m${*}\033[0m"; }
 purple()   { echo -e "\033[35;1m${*}\033[0m"; }
 
+# BUG LAMA: bagian akhir script memakai `${green}`, `$NC`, `$yell` seolah
+# variabel warna, padahal yang ada hanya FUNGSI green()/red(). Akibatnya
+# output tercetak tanpa warna (dan `$yell` kosong total). Definisikan
+# variabel warnanya. Nama fungsi tetap menang saat dipanggil sebagai command,
+# jadi `green "teks"` di atas tidak terpengaruh.
+green="\033[32;1m"; red="\033[31;1m"; yellow="\033[33;1m"; yell="\033[33;1m"; NC="\033[0m"
+
 # --- fetch_file: unduh file konfigurasi dengan verifikasi (fail-closed) ---
 # Dulu: `wget -O /etc/nginx/nginx.conf <url>` tanpa cek. Kalau 404 atau
 # koneksi putus, wget menulis file KOSONG/HTML error ke path sistem, lalu
@@ -34,13 +41,16 @@ fetch_file() {
     return $rc
 }
 
+# DEBIAN_FRONTEND harus diset SEBELUM apt apa pun yang bisa memunculkan
+# prompt (dist-upgrade bisa menanyakan konfigurasi paket dan menggantung).
+export DEBIAN_FRONTEND=noninteractive
+
 apt dist-upgrade -y
 apt install netfilter-persistent -y
 apt-get remove --purge ufw firewalld -y
 apt install -y screen curl jq bzip2 gzip vnstat coreutils rsyslog iftop zip unzip git apt-transport-https build-essential -y
 
 # initializing var
-export DEBIAN_FRONTEND=noninteractive
 # IP publik dengan fallback berlapis (dulu bisa kosong -> MYIP2 merusak config)
 _get_myip() {
     local ip
@@ -250,24 +260,14 @@ else
     red "[ BENJAMIN ] GAGAL mengunduh badvpn-udpgw — port 7100-7900 tidak akan aktif."
     rm -f /usr/bin/badvpn-udpgw
 fi
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7100 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7400 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7500 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7600 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7700 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7800 --max-clients 500' /etc/rc.local
-sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7900 --max-clients 500' /etc/rc.local
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7100 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7400 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7500 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7600 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7700 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7800 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7900 --max-clients 500
+# Idempoten: dulu 9 baris `sed -i '$ i...'` menambah ulang entri rc.local
+# setiap kali installer dijalankan, dan `screen -dmS` dijalankan dua kali
+# (blok ini + blok restart di bawah) sehingga 9 sesi kedua gagal diam-diam.
+for _p in 7100 7200 7300 7400 7500 7600 7700 7800 7900; do
+    _line="screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:${_p} --max-clients 500"
+    grep -qF -- "$_line" /etc/rc.local 2>/dev/null || sed -i "\$ i\\$_line" /etc/rc.local
+    screen -dmS "badvpn-${_p}" badvpn-udpgw --listen-addr "127.0.0.1:${_p}" --max-clients 500 2>/dev/null || true
+done
 
 # setting port ssh
 cd
@@ -312,6 +312,7 @@ done
 green "[ BENJAMIN ] === INSTALLING STUNNEL ==="
 cd
 apt install stunnel4 -y
+mkdir -p /etc/stunnel
 cat > /etc/stunnel/stunnel.conf <<-END
 cert = /etc/stunnel/stunnel.pem
 client = no
@@ -319,11 +320,13 @@ socket = a:SO_REUSEADDR=1
 socket = l:TCP_NODELAY=1
 socket = r:TCP_NODELAY=1
 
-[dropbear]
+# Nama section harus unik. Dulu keduanya bernama [dropbear]; stunnel tetap
+# menjalankan keduanya, tapi log/konfigurasi jadi membingungkan.
+[dropbear-222]
 accept = 222
 connect = 127.0.0.1:22
 
-[dropbear]
+[dropbear-777]
 accept = 777
 connect = 127.0.0.1:109
 
@@ -338,10 +341,14 @@ connect = 127.0.0.1:1194
 END
 
 # make a certificate
+# Tulis ULANG (bukan >>): dulu setiap instalasi ulang menumpuk key+cert di
+# stunnel.pem, sehingga file membengkak dan sertifikat lama ikut terbaca.
 openssl genrsa -out key.pem 2048
 openssl req -new -x509 -key key.pem -out cert.pem -days 1095 \
 -subj "/C=$country/ST=$state/L=$locality/O=$organization/OU=$organizationalunit/CN=$commonname/emailAddress=$email"
-cat key.pem cert.pem >> /etc/stunnel/stunnel.pem
+cat key.pem cert.pem > /etc/stunnel/stunnel.pem
+chmod 600 /etc/stunnel/stunnel.pem
+rm -f key.pem cert.pem
 
 # konfigurasi stunnel4
 sed -i 's/ENABLED=0/ENABLED=1/g' /etc/default/stunnel4
@@ -376,21 +383,29 @@ green "[ BENJAMIN ] ddos protection: fail2ban (repo distro)"
 
 # // banner /etc/issue.net
 fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/banner.conf" /etc/issue.net || red "[ BENJAMIN ] banner gagal dipasang"
-echo "Banner /etc/issue.net" >> /etc/ssh/sshd_config
+# Idempoten: dulu baris ini menumpuk tiap instalasi ulang.
+grep -qE '^Banner[[:space:]]+/etc/issue.net$' /etc/ssh/sshd_config \
+    || echo "Banner /etc/issue.net" >> /etc/ssh/sshd_config
 sed -i 's@DROPBEAR_BANNER=""@DROPBEAR_BANNER="/etc/issue.net"@g' /etc/default/dropbear
 
 # blokir torrent
-iptables -A FORWARD -m string --string "get_peers" --algo bm -j DROP
-iptables -A FORWARD -m string --string "announce_peer" --algo bm -j DROP
-iptables -A FORWARD -m string --string "find_node" --algo bm -j DROP
-iptables -A FORWARD -m string --algo bm --string "BitTorrent" -j DROP
-iptables -A FORWARD -m string --algo bm --string "BitTorrent protocol" -j DROP
-iptables -A FORWARD -m string --algo bm --string "peer_id=" -j DROP
-iptables -A FORWARD -m string --algo bm --string ".torrent" -j DROP
-iptables -A FORWARD -m string --algo bm --string "announce.php?passkey=" -j DROP
-iptables -A FORWARD -m string --algo bm --string "torrent" -j DROP
-iptables -A FORWARD -m string --algo bm --string "announce" -j DROP
-iptables -A FORWARD -m string --algo bm --string "info_hash" -j DROP
+# Idempoten: dulu `iptables -A` menambah 11 rule yang sama setiap kali
+# installer dijalankan ulang, sehingga tabel FORWARD membengkak dan tiap
+# paket diperiksa berkali-kali (boros CPU). Cek dulu dengan -C.
+_add_torrent_drop() {
+    iptables -C FORWARD "$@" 2>/dev/null || iptables -A FORWARD "$@" || true
+}
+_add_torrent_drop -m string --string "get_peers" --algo bm -j DROP
+_add_torrent_drop -m string --string "announce_peer" --algo bm -j DROP
+_add_torrent_drop -m string --string "find_node" --algo bm -j DROP
+_add_torrent_drop -m string --algo bm --string "BitTorrent" -j DROP
+_add_torrent_drop -m string --algo bm --string "BitTorrent protocol" -j DROP
+_add_torrent_drop -m string --algo bm --string "peer_id=" -j DROP
+_add_torrent_drop -m string --algo bm --string ".torrent" -j DROP
+_add_torrent_drop -m string --algo bm --string "announce.php?passkey=" -j DROP
+_add_torrent_drop -m string --algo bm --string "torrent" -j DROP
+_add_torrent_drop -m string --algo bm --string "announce" -j DROP
+_add_torrent_drop -m string --algo bm --string "info_hash" -j DROP
 iptables-save > /etc/iptables.up.rules
 iptables-restore -t < /etc/iptables.up.rules
 netfilter-persistent save
@@ -481,6 +496,9 @@ chmod +x xp
 chmod +x sshws
 chmod +x m-dns
 chmod +x /usr/bin/restore
+# BUG LAMA: `backup` diunduh lewat fetch_file (mode 644) tetapi tidak pernah
+# di-chmod +x, sehingga menu backup gagal "Permission denied".
+chmod +x /usr/bin/backup
 cd
 
 cat > /etc/cron.d/re_otm <<-END
@@ -551,15 +569,9 @@ sleep 0.5
 echo -e "[ ${green}ok${NC} ] Restarting vnstat "
 /etc/init.d/squid restart >/dev/null 2>&1
 
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7100 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7400 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7500 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7600 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7700 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7800 --max-clients 500
-screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7900 --max-clients 500
+# Badvpn sudah dijalankan di blok "install badvpn" di atas (idempoten).
+# Dulu 9 baris `screen -dmS badvpn ...` diulang di sini; karena nama sesi
+# sama, semuanya gagal diam-diam ("Session already exists").
 
 # Catatan: `history -c` + `unset HISTFILE` dihapus.
 # Menghapus jejak instalasi = anti-forensik dan menyulitkan audit/insiden.

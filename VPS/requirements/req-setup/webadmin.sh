@@ -100,20 +100,43 @@ function menu_webadmin() {
             mkdir -p /var/www/html
             # Dulu: `curl -s <url-repo> -o /var/www/html` -> menulis ke direktori = gagal.
             # Yang benar: clone/unduh isi repo ke subdirektori.
+            #
+            # Panel lama JANGAN dihapus sebelum pengganti terverifikasi. Dulu
+            # `rm -rf $PANEL_DIR` dijalankan lebih dulu; kalau clone/unduh gagal,
+            # document root jadi kosong dan panel mati.
             PANEL_DIR=/var/www/html/Website-Tokomard-Panel
-            rm -rf "$PANEL_DIR"
-            mkdir -p "$PANEL_DIR"
-            if command -v git >/dev/null 2>&1; then
-                git clone --depth 1 https://github.com/MrZodoxVpython/Website-Tokomard-Panel "$PANEL_DIR" >/dev/null 2>&1 || true
+            _panel_new="$(mktemp -d)" || _panel_new=""
+            _panel_ok=0
+            if [ -n "$_panel_new" ]; then
+                if command -v git >/dev/null 2>&1; then
+                    git clone --depth 1 https://github.com/MrZodoxVpython/Website-Tokomard-Panel "$_panel_new/panel" >/dev/null 2>&1 || true
+                fi
+                if [ ! -f "$_panel_new/panel/index.php" ]; then
+                    mkdir -p "$_panel_new/panel"
+                    curl -fsSL --connect-timeout 10 --max-time 60 \
+                        https://raw.githubusercontent.com/MrZodoxVpython/Website-Tokomard-Panel/main/index.php \
+                        -o "$_panel_new/panel/index.php" 2>/dev/null || true
+                fi
+                # Verifikasi: harus file non-kosong berisi tag PHP, bukan HTML 404.
+                if [ -s "$_panel_new/panel/index.php" ] \
+                   && grep -qi '<?php' "$_panel_new/panel/index.php" \
+                   && ! head -c 200 "$_panel_new/panel/index.php" | grep -qiE '<!doctype|<html|404: not found'; then
+                    if command -v php >/dev/null 2>&1; then
+                        php -l "$_panel_new/panel/index.php" >/dev/null 2>&1 \
+                            && _panel_ok=1 \
+                            || echo -e "${RED}⚠ index.php gagal lint PHP — panel tidak dipasang${NC}"
+                    else
+                        _panel_ok=1
+                    fi
+                fi
             fi
-            if [ ! -f "$PANEL_DIR/index.php" ]; then
-                curl -fsSL https://raw.githubusercontent.com/MrZodoxVpython/Website-Tokomard-Panel/main/index.php \
-                    -o "$PANEL_DIR/index.php" || {
-                        echo -e "${RED}❌ Gagal mengunduh panel${NC}"
-                        read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
-                        menu_webadmin
-                    }
+            if [ "$_panel_ok" -eq 1 ]; then
+                rm -rf "$PANEL_DIR"
+                mv "$_panel_new/panel" "$PANEL_DIR"
+            else
+                echo -e "${RED}❌ Gagal mengunduh/verifikasi panel — panel lama dipertahankan${NC}"
             fi
+            [ -n "$_panel_new" ] && rm -rf "$_panel_new"
             chown -R www-data:www-data /var/www/html
 
             cat > /etc/caddy/Caddyfile <<EOF

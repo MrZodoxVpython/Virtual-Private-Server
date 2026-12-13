@@ -37,7 +37,15 @@ for _dep in jq gpg tar rclone; do
 done
 
 mkdir -p /etc/xray
-chmod 700 /etc/xray
+# JANGAN 700. xray.service berjalan sebagai User=www-data dan harus bisa
+# menembus /etc/xray untuk membaca config.json + xray.crt/key. 700 root:root
+# membuat Xray MATI setelah backup dijalankan. Samakan dengan update.sh.
+if [ "$(stat -c '%a' /etc/xray 2>/dev/null)" != "750" ]; then
+    chmod 750 /etc/xray 2>/dev/null || true
+    if getent group www-data >/dev/null 2>&1; then
+        chgrp www-data /etc/xray 2>/dev/null || true
+    fi
+fi
 
 read -rp "📛 Masukkan nama VPS (contoh: SGDO-2DEV): " VPS_NAME
 [ -n "$VPS_NAME" ] || { echo "❌ Nama VPS tidak boleh kosong"; exit 1; }

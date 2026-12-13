@@ -89,6 +89,24 @@ do_restore() {
     [ -d "${WORK}/backup-vpn" ] || { echo "❌ Struktur arsip tidak valid."; return 1; }
 
     # --- backup dulu, baru timpa ---
+    # File identitas sistem berisiko lockout total bila arsip salah/dimanipulasi.
+    # Minta konfirmasi eksplisit sebelum menimpanya.
+    local need_confirm=0
+    for item in "${WORK}/backup-vpn"/*; do
+        case "$(basename "$item")" in
+            passwd|shadow|group|gshadow) need_confirm=1 ;;
+        esac
+    done
+    if [ "$need_confirm" -eq 1 ]; then
+        echo "⚠  Arsip ini berisi file identitas sistem (passwd/shadow/group/gshadow)."
+        echo "   Menimpanya bisa menyebabkan LOCKOUT total bila arsip tidak cocok."
+        read -rp "   Lanjutkan? ketik 'YES' untuk melanjutkan: " _ans
+        [ "$_ans" = "YES" ] || { echo "❌ Dibatalkan."; return 1; }
+        for f in passwd shadow group gshadow; do
+            [ -e "/etc/$f" ] && cp -a "/etc/$f" "/etc/$f.bak.$(date +%s)" 2>/dev/null || true
+        done
+    fi
+
     local restored=0
     for item in "${WORK}/backup-vpn"/*; do
         [ -e "$item" ] || continue
