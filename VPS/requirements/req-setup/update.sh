@@ -27,7 +27,7 @@ TARGET="/usr/bin/update"
 SELF_INSTALL="/usr/bin/update.sh"
 
 # sha256 dari isi updater patched (di bawah, di antara heredoc)
-EXPECTED_SHA="bd468a96bf3eba5b76792646e246a96d60e3504b98aba18c5f9f13df3172da2a"
+EXPECTED_SHA="2c3ae9bc2c19a0644113bc2518b72031998c6138ca92875b0382d3c43f5f22c1"
 
 red='\e[1;31m'; green='\e[0;32m'; yellow='\e[1;33m'; NC='\e[0m'
 
@@ -132,6 +132,8 @@ FILES=(
   "menu/system/tcp.sh|/usr/bin/m-tcp"
   "menu/service/clear-cache/clearcache.sh|/usr/bin/clearcache"
   "menu/service/check-service/running.sh|/usr/bin/running"
+  "client/acc-control.sh|/etc/xray/auto-lock.sh"
+  "client/auto-locked.sh|/etc/xray/auto-locked.sh"
   "client/backup.sh|/usr/bin/backup"
   "client/restore.sh|/usr/bin/restore"
   "webadmin.sh|/usr/bin/webadmin"
@@ -283,6 +285,9 @@ for d in "${DIFF_LIST[@]}"; do
   else
     echo "rm -f '$target'" >> "${BACKUP_DIR}/rollback.sh"
   fi
+
+  # pastikan direktori target ada (mis. /etc/xray untuk auto-lock.sh)
+  mkdir -p "$(dirname "$target")" 2>/dev/null || true
 
   if install -m 755 "$tmp" "$target"; then
     echo -e "${green}✅ ${remote} -> ${target}${NC}"
