@@ -21,6 +21,12 @@ GITHUB_USER="MrZodoxVpython"
 GITHUB_REPO="Virtual-Private-Server"
 GITHUB_BRANCH="main"
 GITHUB_BASE="https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}/VPS/requirements/req-setup"
+# BUG LAMA: entry "tools/backup.sh" di bawah diresolusi terhadap GITHUB_BASE
+# (= .../VPS/requirements/req-setup), padahal file itu ada di VPS/tools/.
+# Akibatnya updater selalu 404 untuk ketiga script tools, dan `update` tidak
+# pernah memperbarui backup/restore/uninstall.
+# Sekarang entry boleh berawalan "VPSROOT:" untuk diresolusi terhadap VPS/.
+GITHUB_BASE_VPS="https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}/VPS"
 
 LOCAL_VER="/opt/.ver"
 BACKUP_ROOT="/root/backup-update"
@@ -110,6 +116,17 @@ FILES=(
   "xray/trojan/del-tr.sh|/usr/bin/del-tr"
   "xray/shadowshocks/add-ssws.sh|/usr/bin/add-ssws"
   "xray/shadowshocks/del-ssws.sh|/usr/bin/del-ssws"
+  # BUG LAMA: file websocket tidak ada di FILES, jadi `update` tidak pernah
+  # memperbarui proxy WS maupun unit systemd-nya. Kalau proxy di server masih
+  # versi Python 2 yang rusak, update tidak akan memperbaikinya.
+  "sshws/ws-dropbear|/usr/local/bin/ws-dropbear"
+  "sshws/ws-stunnel|/usr/local/bin/ws-stunnel"
+  "sshws/service-wsdropbear|/etc/systemd/system/ws-dropbear.service"
+  "sshws/ws-stunnel.service|/etc/systemd/system/ws-stunnel.service"
+  # Script tools (backup/restore/uninstall) juga tidak pernah ikut ter-update.
+  "VPSROOT:tools/backup.sh|/usr/bin/backup-tools"
+  "VPSROOT:tools/restore.sh|/usr/bin/restore-tools"
+  "VPSROOT:tools/uninstall.sh|/usr/bin/uninstall-vps"
 )
 
 echo -e "${yellow}╔════════════════════════════════════════════════╗${NC}"
@@ -154,8 +171,15 @@ for entry in "${FILES[@]}"; do
   idx=$((idx+1))
   tmp="${WORK}/f${idx}"
 
+  # Entry berawalan "VPSROOT:" diresolusi terhadap VPS/, sisanya terhadap
+  # req-setup/ (lihat catatan GITHUB_BASE_VPS di atas).
+  case "$remote" in
+    VPSROOT:*) remote_url="${GITHUB_BASE_VPS}/${remote#VPSROOT:}" ;;
+    *)         remote_url="${GITHUB_BASE}/${remote}" ;;
+  esac
+
   if ! curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 60 \
-        -o "$tmp" "${GITHUB_BASE}/${remote}"; then
+        -o "$tmp" "$remote_url"; then
     FAIL_LIST+=("${remote}|${target}")
     continue
   fi
@@ -253,15 +277,41 @@ for d in "${DIFF_LIST[@]}"; do
 
   # pastikan direktori target ada (mis. /etc/xray untuk auto-lock.sh)
   mkdir -p "$(dirname "$target")" 2>/dev/null || true
+  # /etc/xray menyimpan private key Xray, token, dan file lock berisi
+  # password akun. Jangan biarkan 0755 (default mkdir).
+  if [ "$(dirname "$target")" = "/etc/xray" ]; then
+    chmod 700 /etc/xray 2>/dev/null || true
+  fi
 
-  if install -m 755 "$tmp" "$target"; then
+  # BUG LAMA: semua target dipasang dengan mode 755. Unit systemd
+  # (/etc/systemd/system/*.service) jadi executable, padahal systemd
+  # memperingatkan "marked executable" dan sebagian versi menolaknya.
+  # Script proxy dan menu tetap harus 755.
+  case "$target" in
+    /etc/systemd/system/*.service) mode=644 ;;
+    *)                             mode=755 ;;
+  esac
+
+  if install -m "$mode" "$tmp" "$target"; then
     echo -e "${green}✅ ${remote} -> ${target}${NC}"
     installed=$((installed+1))
+    # Unit systemd baru/timpa belum dikenal systemd sampai daemon-reload.
+    case "$target" in
+      /etc/systemd/system/*.service) UNIT_CHANGED=1 ;;
+    esac
   else
     echo -e "${red}❌ gagal memasang ${target}${NC}"
   fi
 done
 chmod +x "${BACKUP_DIR}/rollback.sh"
+
+# BUG LAMA: tidak ada daemon-reload setelah unit systemd ditimpa, jadi
+# `systemctl restart` di bawah tetap memakai definisi unit yang lama.
+if [ "${UNIT_CHANGED:-0}" -eq 1 ]; then
+  systemctl daemon-reload >/dev/null 2>&1 \
+    && echo -e "${green}✅ systemd daemon-reload${NC}" \
+    || echo -e "${yellow}⚠️  daemon-reload gagal${NC}"
+fi
 
 # ---------- 4. versi baru ----------
 if [ -f "${WORK}/versi" ]; then
