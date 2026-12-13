@@ -97,6 +97,8 @@ FILES=(
   "menu/system/tcp.sh|/usr/bin/m-tcp"
   "menu/service/clear-cache/clearcache.sh|/usr/bin/clearcache"
   "menu/service/check-service/running.sh|/usr/bin/running"
+  "client/acc-control.sh|/etc/xray/auto-lock.sh"
+  "client/auto-locked.sh|/etc/xray/auto-locked.sh"
   "client/backup.sh|/usr/bin/backup"
   "client/restore.sh|/usr/bin/restore"
   "webadmin.sh|/usr/bin/webadmin"
@@ -248,6 +250,9 @@ for d in "${DIFF_LIST[@]}"; do
   else
     echo "rm -f '$target'" >> "${BACKUP_DIR}/rollback.sh"
   fi
+
+  # pastikan direktori target ada (mis. /etc/xray untuk auto-lock.sh)
+  mkdir -p "$(dirname "$target")" 2>/dev/null || true
 
   if install -m 755 "$tmp" "$target"; then
     echo -e "${green}✅ ${remote} -> ${target}${NC}"

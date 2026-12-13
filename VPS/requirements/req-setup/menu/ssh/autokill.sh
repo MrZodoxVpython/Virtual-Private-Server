@@ -1,6 +1,8 @@
 #!/bin/bash
 
-MYIP=$(wget -qO- ipv4.icanhazip.com);
+# MYIP tidak dipakai di script ini; dulu tetap memanggil jaringan
+# (wget -qO- ...) yang menambah latensi/timeout. Ambil dari cache lokal saja.
+MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 echo "Checking VPS"
 clear
 Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Red_background_prefix="\033[41;37m" && Font_color_suffix="\033[0m"

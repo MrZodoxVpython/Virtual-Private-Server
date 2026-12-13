@@ -9,11 +9,43 @@
 
 BGreen='\e[1;32m'
 NC='\e[0m'
-domain=$(cat /etc/xray/domain)
+
+# --- fetch_file: unduh dengan verifikasi (fail-closed) ---
+# Dulu `wget -O <path-sistem> <url>` tanpa cek: 404/koneksi putus menulis
+# file kosong ke path sistem -> service gagal start.
+fetch_file() {
+    local url="$1" dest="$2" tmp rc=0
+    tmp="$(mktemp)" || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 60 -o "$tmp" "$url"; then
+        echo "ERROR: gagal unduh $url" >&2; rm -f "$tmp"; return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+        echo "ERROR: file kosong $url" >&2; rm -f "$tmp"; return 1
+    fi
+    if head -c 200 "$tmp" | grep -qiE '<!doctype|<html|404: not found'; then
+        echo "ERROR: respons HTML/404 dari $url" >&2; rm -f "$tmp"; return 1
+    fi
+    mkdir -p "$(dirname "$dest")" || { rm -f "$tmp"; return 1; }
+    install -m 644 "$tmp" "$dest" || rc=1
+    rm -f "$tmp"
+    return $rc
+}
+
+domain=$(cat /etc/xray/domain 2>/dev/null || true)
+if [ -z "$domain" ]; then
+    echo "ERROR: /etc/xray/domain kosong — jalankan setup domain dulu." >&2
+    exit 1
+fi
 echo "$domain" > /root/domain
 clear
-MYIP=$(wget -qO- ifconfig.co);
-MYIP2="s/xxxxxxxxx/$MYIP/g";
+# Ambil IP publik; kalau gagal, JANGAN lanjut dengan MYIP kosong
+# (sed "s/xxxxxxxxx//g" akan mengosongkan config squid).
+MYIP="$(curl -fsSL --connect-timeout 10 --max-time 20 https://ifconfig.co 2>/dev/null | tr -d '[:space:]')"
+if ! printf '%s' "$MYIP" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+    echo "ERROR: gagal mendapatkan IP publik (hasil: '${MYIP}')" >&2
+    exit 1
+fi
+MYIP2="s/xxxxxxxxx/${MYIP}/g";
 
 # // install squid for ubuntu 18/20
 apt -y install squid3
@@ -22,13 +54,17 @@ apt -y install squid3
 sleep 1
 echo "\e[1;32m Proses Download squid.. \e[0m"
 apt -y install squid
-wget -O /etc/squid/squid.conf "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/squid3.conf"
-sed -i $MYIP2 /etc/squid/squid.conf
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/squid3.conf" /etc/squid/squid.conf || { echo "ERROR: squid.conf gagal dipasang"; exit 1; }
+sed -i "$MYIP2" /etc/squid/squid.conf
 
 # // OpenVPN setup downloads
 sleep 1
 echo "\e[1;32m Proses Download OpenVPN.. \e[0m"
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/vpn.sh &&  chmod +x vpn.sh && ./vpn.sh
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/vpn.sh" /root/vpn.sh || {
+    echo "ERROR: vpn.sh gagal diunduh — OpenVPN tidak dipasang." >&2
+    exit 1
+}
+chmod +x /root/vpn.sh && ( cd /root && ./vpn.sh )
 
 cd
 chown -R www-data:www-data /home/vps/public_html

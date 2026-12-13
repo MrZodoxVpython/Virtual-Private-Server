@@ -24,6 +24,30 @@ yellow()   { echo -e "\033[33;1m${*}\033[0m"; }
 tyblue()   { echo -e "\033[36;1m${*}\033[0m"; }
 purple()   { echo -e "\033[35;1m${*}\033[0m"; }
 
+# --- fetch_file: unduh + verifikasi (fail-closed) ---
+# Dulu `wget <url> && chmod +x && ./script`: kalau 404, wget menulis file
+# HTML error, chmod sukses, lalu bash menjalankan HTML itu -> error samar.
+fetch_file() {
+    local url="$1" dest="$2" tmp rc=0
+    tmp="$(mktemp)" || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 120 -o "$tmp" "$url"; then
+        red "Gagal unduh: $url"; rm -f "$tmp"; return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+        red "File kosong: $url"; rm -f "$tmp"; return 1
+    fi
+    if head -c 200 "$tmp" | grep -qiE '<!doctype|<html|404: not found'; then
+        red "Respons HTML/404: $url"; rm -f "$tmp"; return 1
+    fi
+    if ! bash -n "$tmp" 2>/dev/null; then
+        red "Syntax error pada script: $url"; rm -f "$tmp"; return 1
+    fi
+    mkdir -p "$(dirname "$dest")" || { rm -f "$tmp"; return 1; }
+    install -m 755 "$tmp" "$dest" || rc=1
+    rm -f "$tmp"
+    return $rc
+}
+
 
 cd /root
 
@@ -142,7 +166,7 @@ echo -e "${BYellow}${line}${NC}"
 read -rp $'\e[1;36m🡺 Pilih opsi [1 / 2] : \e[0m' dns
 
 if [[ $dns -eq 1 ]]; then
-  wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/cf.sh && chmod +x cf.sh && ./cf.sh
+  fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/cf.sh" /root/cf.sh && chmod +x /root/cf.sh && ( cd /root && ./cf.sh )
 elif [[ $dns -eq 2 ]]; then
   read -rp "Enter Your Domain / Masukan Domain : " dom
   echo "IP=$dom" > /var/lib/ipvps.conf
@@ -183,8 +207,8 @@ echo -e "${NC}"
 # Process Display
 echo -e "${BBlue}${dot} ${gear} [ BENJAMIN-DEV ] Starting installation process..."
 sleep 5
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ssh-vpn.sh && chmod +x ssh-vpn.sh && ./ssh-vpn.sh
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/insshws.sh && chmod +x insshws.sh && ./insshws.sh
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ssh-vpn.sh" /root/ssh-vpn.sh && chmod +x /root/ssh-vpn.sh && ( cd /root && ./ssh-vpn.sh )
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/insshws.sh" /root/insshws.sh && chmod +x /root/insshws.sh && ( cd /root && ./insshws.sh )
 echo -e "${BBlue}${dot} ${gear} [ BENJAMIN-DEV ] Fetching configuration files..."
 sleep 5
 echo -e "${BBlue}${dot} ${gear} [ BENJAMIN-DEV ] Enabling services..."
@@ -220,9 +244,9 @@ echo -e "${NC}"
 # Proses efek loading (opsional dramatis)
 echo -e "${BBlue}${dot} ${shield} Preparing secure transport layer..."
 sleep 5
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray.sh && chmod +x xray.sh && ./xray.sh
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray.sh" /root/xray.sh && chmod +x /root/xray.sh && ( cd /root && ./xray.sh )
 rm -rf xray.sh
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ins-xray.sh && chmod +x ins-xray.sh && ./ins-xray.sh
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ins-xray.sh" /root/ins-xray.sh && chmod +x /root/ins-xray.sh && ( cd /root && ./ins-xray.sh )
 echo -e "${BBlue}${dot} ${shield} Deploying XRAY binaries to system path..."
 sleep 5
 echo -e "${BBlue}${dot} ${shield} Generating configs and TLS templates..."
@@ -256,8 +280,13 @@ done
 
 # --- Versioning and Reboot ---
 yellow "[ BENJAMIN ]" green "=== STARTED VERSIONING AND REBOOT ==="
-curl -sS https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/versi > /opt/.ver
-curl -sS ipv4.icanhazip.com > /etc/myipvps
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/versi" /opt/.ver || yellow "WARN: versi gagal diunduh, /opt/.ver dibiarkan"
+MYIP_TMP="$(curl -fsS --connect-timeout 5 --max-time 15 ipv4.icanhazip.com 2>/dev/null || true)"
+if printf '%s' "$MYIP_TMP" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+    printf '%s\n' "$MYIP_TMP" > /etc/myipvps
+else
+    yellow "WARN: gagal deteksi IP publik, /etc/myipvps tidak ditulis"
+fi
 
 to_human_time "$(( $(date +%s) - ${start} ))"
 green "=== ALL DONE! TTD BENJAMINWICKMAN-TOKOMARD-DEV ==="

@@ -11,7 +11,21 @@ export DEBIAN_FRONTEND=noninteractive
 red()  { echo -e "\033[31;1m${*}\033[0m"; }
 green(){ echo -e "\033[32;1m${*}\033[0m"; }
 OS=`uname -m`;
-MYIP=$(wget -qO- ifconfig.co);
+# IP publik dengan fallback berlapis. Dulu `MYIP=$(wget -qO- ...)`:
+# kalau jaringan/DNS gagal, MYIP kosong dan link config tercetak
+# sebagai "http://:81/..." (host hilang).
+_get_myip() {
+    local ip
+    for src in https://ipv4.icanhazip.com https://ifconfig.co https://api.ipify.org; do
+        ip="$(curl -fsSL --connect-timeout 8 --max-time 15 "$src" 2>/dev/null | tr -d '[:space:]')"
+        if printf '%s' "$ip" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+            printf '%s' "$ip"; return 0
+        fi
+    done
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    printf '%s' "$ip"
+}
+MYIP="$(_get_myip)"
 MYIP2="s/xxxxxxxxx/$MYIP/g";
 ANU=$(ip -o $ANU -4 route show to default | awk '{print $5}');
 domain=$(cat /root/domain)

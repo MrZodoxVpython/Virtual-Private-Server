@@ -7,6 +7,33 @@ yellow()   { echo -e "\033[33;1m${*}\033[0m"; }
 tyblue()   { echo -e "\033[36;1m${*}\033[0m"; }
 purple()   { echo -e "\033[35;1m${*}\033[0m"; }
 
+# --- fetch_file: unduh file konfigurasi dengan verifikasi (fail-closed) ---
+# Dulu: `wget -O /etc/nginx/nginx.conf <url>` tanpa cek. Kalau 404 atau
+# koneksi putus, wget menulis file KOSONG/HTML error ke path sistem, lalu
+# nginx/sshd gagal start — VPS jadi tidak bisa diakses.
+# Sekarang: unduh ke temp, cek non-empty + bukan HTML, baru pasang.
+fetch_file() {
+    local url="$1" dest="$2" tmp rc=0
+    tmp="$(mktemp)" || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 60 -o "$tmp" "$url"; then
+        red "[ BENJAMIN ] Gagal unduh: $url"
+        rm -f "$tmp"; return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+        red "[ BENJAMIN ] File kosong: $url"
+        rm -f "$tmp"; return 1
+    fi
+    # respons HTML (404 page) tidak boleh masuk sebagai config
+    if head -c 200 "$tmp" | grep -qiE '<!doctype|<html|404: not found'; then
+        red "[ BENJAMIN ] Respons bukan file valid (HTML/404): $url"
+        rm -f "$tmp"; return 1
+    fi
+    mkdir -p "$(dirname "$dest")" || { rm -f "$tmp"; return 1; }
+    install -m 644 "$tmp" "$dest" || rc=1
+    rm -f "$tmp"
+    return $rc
+}
+
 apt dist-upgrade -y
 apt install netfilter-persistent -y
 apt-get remove --purge ufw firewalld -y
@@ -14,7 +41,22 @@ apt install -y screen curl jq bzip2 gzip vnstat coreutils rsyslog iftop zip unzi
 
 # initializing var
 export DEBIAN_FRONTEND=noninteractive
-MYIP=$(wget -qO- ipv4.icanhazip.com);
+# IP publik dengan fallback berlapis (dulu bisa kosong -> MYIP2 merusak config)
+_get_myip() {
+    local ip
+    for src in https://ipv4.icanhazip.com https://ifconfig.co https://api.ipify.org; do
+        ip="$(curl -fsSL --connect-timeout 8 --max-time 15 "$src" 2>/dev/null | tr -d '[:space:]')"
+        if printf '%s' "$ip" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+            printf '%s' "$ip"; return 0
+        fi
+    done
+    hostname -I 2>/dev/null | awk '{print $1}'
+}
+MYIP="$(_get_myip)"
+if ! printf '%s' "$MYIP" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+    echo "ERROR: gagal mendapatkan IP publik (hasil: '${MYIP}')" >&2
+    exit 1
+fi
 MYIP2="s/xxxxxxxxx/$MYIP/g";
 NET=$(ip -o $ANU -4 route show to default | awk '{print $5}');
 source /etc/os-release
@@ -179,9 +221,9 @@ apt -y install nginx
 cd
 rm /etc/nginx/sites-enabled/default
 rm /etc/nginx/sites-available/default
-wget -O /etc/nginx/nginx.conf "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/nginx.conf"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/nginx.conf" /etc/nginx/nginx.conf || red "[ BENJAMIN ] nginx.conf gagal dipasang"
 rm /etc/nginx/conf.d/vps.conf
-wget -O /etc/nginx/conf.d/vps.conf "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/vps.conf"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/vps.conf" /etc/nginx/conf.d/vps.conf || red "[ BENJAMIN ] vps.conf gagal dipasang"
 /etc/init.d/nginx restart
 
 mkdir /etc/systemd/system/nginx.service.d
@@ -223,16 +265,29 @@ screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7900 --max-clients 500
 
 # setting port ssh
 cd
-sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/g' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 500' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 40000' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 81' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 51443' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 58080' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 666' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 200' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 22' /etc/ssh/sshd_config
-/etc/init.d/ssh restart
+# Backup dulu — kalau config jadi invalid, kita bisa balik
+cp -a /etc/ssh/sshd_config /etc/ssh/sshd_config.bak.$(date +%s) 2>/dev/null || true
+
+# Password auth untuk akun VPN (root tetap kunci via PermitRootLogin)
+sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+grep -q '^PasswordAuthentication' /etc/ssh/sshd_config || echo 'PasswordAuthentication yes' >> /etc/ssh/sshd_config
+
+# Tambah port unik saja (idempoten — jangan sampai dobel kalau script dijalankan 2x)
+for p in 500 40000 81 51443 58080 666 200; do
+    grep -qE "^Port[[:space:]]+${p}$" /etc/ssh/sshd_config || echo "Port ${p}" >> /etc/ssh/sshd_config
+done
+grep -qE '^Port[[:space:]]+22$' /etc/ssh/sshd_config || echo "Port 22" >> /etc/ssh/sshd_config
+
+# Validasi config SEBELUM restart. Config invalid = kunci diri sendiri di luar VPS.
+if sshd -t 2>/dev/null; then
+    /etc/init.d/ssh restart
+else
+    red "[ BENJAMIN ] sshd_config INVALID — restore backup, ssh tidak direstart."
+    sshd -t || true
+    latest_bak=$(ls -1t /etc/ssh/sshd_config.bak.* 2>/dev/null | head -1)
+    [ -n "$latest_bak" ] && cp -a "$latest_bak" /etc/ssh/sshd_config
+    /etc/init.d/ssh restart
+fi
 
 # install dropbear
 green "[ BENJAMIN ] === Installing Dropbear ==="
@@ -240,8 +295,10 @@ apt -y install dropbear
 sed -i 's/NO_START=1/NO_START=0/g' /etc/default/dropbear
 sed -i 's/DROPBEAR_PORT=22/DROPBEAR_PORT=143/g' /etc/default/dropbear
 sed -i 's/DROPBEAR_EXTRA_ARGS=/DROPBEAR_EXTRA_ARGS="-p 50000 -p 109 -p 110 -p 69"/g' /etc/default/dropbear
-echo "/bin/false" >> /etc/shells
-echo "/usr/sbin/nologin" >> /etc/shells
+# Shell palsu untuk akun VPN (idempoten — jangan dobel di /etc/shells)
+for sh in /bin/false /usr/sbin/nologin; do
+    grep -qxF "$sh" /etc/shells || echo "$sh" >> /etc/shells
+done
 /etc/init.d/ssh restart
 /etc/init.d/dropbear restart
 
@@ -312,7 +369,7 @@ fi
 green "[ BENJAMIN ] ddos protection: fail2ban (repo distro)"
 
 # // banner /etc/issue.net
-wget -O /etc/issue.net "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/banner.conf"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/banner.conf" /etc/issue.net || red "[ BENJAMIN ] banner gagal dipasang"
 echo "Banner /etc/issue.net" >> /etc/ssh/sshd_config
 sed -i 's@DROPBEAR_BANNER=""@DROPBEAR_BANNER="/etc/issue.net"@g' /etc/default/dropbear
 

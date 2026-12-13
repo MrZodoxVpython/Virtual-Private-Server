@@ -7,11 +7,35 @@ clear
 # --- Colored Output Functions ---
 green()    { echo -e "\033[32;1m${*}\033[0m"; }
 red()      { echo -e "\033[31;1m${*}\033[0m"; }
+
+# --- fetch_file: unduh + verifikasi (fail-closed) ---
+# Dulu `wget -O <bin> <url> && chmod +x`: 404 -> file HTML berisi
+# "404: Not Found" terpasang sebagai /usr/bin/add-ws dan di-chmod +x.
+fetch_file() {
+    local url="$1" dest="$2" tmp rc=0
+    tmp="$(mktemp)" || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 120 -o "$tmp" "$url"; then
+        red "Gagal unduh: $url"; rm -f "$tmp"; return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+        red "File kosong: $url"; rm -f "$tmp"; return 1
+    fi
+    if head -c 200 "$tmp" | grep -qiE '<!doctype|<html|404: not found'; then
+        red "Respons HTML/404: $url"; rm -f "$tmp"; return 1
+    fi
+    mkdir -p "$(dirname "$dest")" || { rm -f "$tmp"; return 1; }
+    install -m 755 "$tmp" "$dest" || rc=1
+    rm -f "$tmp"
+    return $rc
+}
+
 yellow()   { echo -e "\033[33;1m${*}\033[0m"; }
 tyblue()   { echo -e "\033[36;1m${*}\033[0m"; }
 purple()   { echo -e "\033[35;1m${*}\033[0m"; }
 
-MYIP=$(wget -qO- ipv4.icanhazip.com)
+# MYIP tidak dipakai di script ini; dulu tetap memanggil jaringan
+# (wget -qO- ...) yang menambah latensi/timeout. Ambil dari cache lokal saja.
+MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 green "Checking VPS"
 clear
 yellow "Checking the systems ...."
@@ -579,50 +603,54 @@ green "=== ALL HAS BEEN COMPLETED ==="
 cd
 
 yellow "[ BENJAMIN ] === PROCESSING INSTALL ACCOUNT CONTROLS ==="
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/acc-control.sh -O /etc/xray/auto-lock.sh && chmod +x /etc/xray/auto-lock.sh
+if fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/acc-control.sh" /etc/xray/auto-lock.sh; then
+    # Pasang cron auto-lock harian + unduh worker /etc/xray/auto-locked.sh.
+    # Tanpa langkah ini, cron TIDAK PERNAH ada (dulu --install tak pernah dipanggil).
+    /etc/xray/auto-lock.sh --install || red "WARN: auto-lock --install gagal (cron tidak terpasang)"
+else
+    red "WARN: acc-control gagal diunduh — auto-lock tidak tersedia"
+fi
 
 # autocommit-service: hanya disalin, TIDAK dijalankan otomatis.
 # Aktifkan secara sadar lewat /etc/xray/autocommit.conf (lihat header script).
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/etc/autocommit-service.sh \
- -O /etc/xray/autocommit-service.sh \
-&& chmod +x /etc/xray/autocommit-service.sh
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/etc/autocommit-service.sh" /etc/xray/autocommit-service.sh || red "WARN: autocommit-service gagal diunduh"
 green "=== ACCOUNT CONTROLS INSTALLED (autocommit NONAKTIF) ==="
 
 cd /usr/bin/
 
 # vmess
 yellow "[ BENJAMIN ]" green "=== PROCESSING INSTALL THE VMESS SERVICE ==="
-wget -O add-ws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/add-ws.sh" && chmod +x add-ws
-wget -O trialvmess "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/trialvmess.sh" && chmod +x trialvmess
-wget -O renew-ws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/renew-ws.sh" && chmod +x renew-ws
-wget -O del-ws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/del-ws.sh" && chmod +x del-ws
-wget -O cek-ws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/cek-ws.sh" && chmod +x cek-ws
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/add-ws.sh" /usr/bin/add-ws || red "WARN: add-ws gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/trialvmess.sh" /usr/bin/trialvmess || red "WARN: trialvmess gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/renew-ws.sh" /usr/bin/renew-ws || red "WARN: renew-ws gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/del-ws.sh" /usr/bin/del-ws || red "WARN: del-ws gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vmess/cek-ws.sh" /usr/bin/cek-ws || red "WARN: cek-ws gagal diunduh"
 echo "=== ALL DONE ==="
 
 # vless
 yellow "[ BENJAMIN ]" green "=== PROCESSING INSTALL VLESS SERVICE ==="
-wget -O add-vless "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/add-vless.sh" && chmod +x add-vless
-wget -O trialvless "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/trialvless.sh" && chmod +x trialvless
-wget -O renew-vless "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/renew-vless.sh" && chmod +x renew-vless
-wget -O del-vless "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/del-vless.sh" && chmod +x del-vless
-wget -O cek-vless "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/cek-vless.sh" && chmod +x cek-vless
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/add-vless.sh" /usr/bin/add-vless || red "WARN: add-vless gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/trialvless.sh" /usr/bin/trialvless || red "WARN: trialvless gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/renew-vless.sh" /usr/bin/renew-vless || red "WARN: renew-vless gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/del-vless.sh" /usr/bin/del-vless || red "WARN: del-vless gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/vless/cek-vless.sh" /usr/bin/cek-vless || red "WARN: cek-vless gagal diunduh"
 green "=== ALL DONE ==="
 
 # trojan
 yellow "[ BENJAMIN ]" green "=== PROCESSING INSTALL TROJAN SERVICE ==="
-wget -O add-tr "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/add-tr.sh" && chmod +x add-tr
-wget -O trialtrojan "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/trialtrojan.sh" && chmod +x trialtrojan
-wget -O del-tr "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/del-tr.sh" && chmod +x del-tr
-wget -O renew-tr "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/renew-tr.sh" && chmod +x renew-tr
-wget -O cek-tr "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/cek-tr.sh" && chmod +x cek-tr
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/add-tr.sh" /usr/bin/add-tr || red "WARN: add-tr gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/trialtrojan.sh" /usr/bin/trialtrojan || red "WARN: trialtrojan gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/del-tr.sh" /usr/bin/del-tr || red "WARN: del-tr gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/renew-tr.sh" /usr/bin/renew-tr || red "WARN: renew-tr gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/trojan/cek-tr.sh" /usr/bin/cek-tr || red "WARN: cek-tr gagal diunduh"
 green "=== ALL DONE ==="
 
 # shadowsocks
 yellow "[ BENJAMIN ]" green "=== PROCESSING INSTALL SHADOWSHOCKS SERVICE ==="
-wget -O add-ssws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/add-ssws.sh" && chmod +x add-ssws
-wget -O trialssws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/trialssws.sh" && chmod +x trialssws
-wget -O del-ssws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/del-ssws.sh" && chmod +x del-ssws
-wget -O renew-ssws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/renew-ssws.sh" && chmod +x renew-ssws
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/add-ssws.sh" /usr/bin/add-ssws || red "WARN: add-ssws gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/trialssws.sh" /usr/bin/trialssws || red "WARN: trialssws gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/del-ssws.sh" /usr/bin/del-ssws || red "WARN: del-ssws gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xray/shadowshocks/renew-ssws.sh" /usr/bin/renew-ssws || red "WARN: renew-ssws gagal diunduh"
 green "=== ALL DONE ==="
 
 yellow "[ BENJAMIN ]" green " === PROCESS FINISHING ALL INSTALATION ==="

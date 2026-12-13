@@ -1,6 +1,8 @@
 #!/bin/bash
 
-MYIP=$(wget -qO- ipv4.icanhazip.com);
+# MYIP tidak dipakai di script ini; dulu tetap memanggil jaringan
+# (wget -qO- ...) yang menambah latensi/timeout. Ambil dari cache lokal saja.
+MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 echo "Checking VPS"
 clear
 ##----- Auto Remove Vmess

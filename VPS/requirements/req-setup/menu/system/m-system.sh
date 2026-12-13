@@ -1,6 +1,8 @@
 #!/bin/bash
 
-MYIP=$(wget -qO- ipv4.icanhazip.com);
+# MYIP tidak dipakai di script ini; dulu tetap memanggil jaringan
+# (wget -qO- ...) yang menambah latensi/timeout. Ambil dari cache lokal saja.
+MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 echo "Checking VPS"
 clear
 echo -e "\e[33m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -35,9 +37,9 @@ case $opt in
 5) clear ; bw ; exit ;;
 6) clear ; m-tcp ; exit ;;
 7) clear ; m-dns ; exit ;;
-8) clear ; wget -qO- -O udp.sh "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/udp.sh" && chmod +x udp.sh && ./udp.sh ;;
+8) clear ; curl -fsSL "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/udp.sh" -o /root/udp.sh && chmod +x /root/udp.sh && ( cd /root && ./udp.sh ) ;;
 9) clear ; running ;;
-10) clear ; wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xolpanel.sh && chmod +x xolpanel.sh && ./xolpanel.sh ;;
+10) clear ; curl -fsSL "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xolpanel.sh" -o /root/xolpanel.sh && chmod +x /root/xolpanel.sh && ( cd /root && ./xolpanel.sh ) ;;
 11) clear ; 
 #!/bin/bash
 

@@ -10,7 +10,6 @@ export PATH
 #	Author: 千影,cx9208
 #	Blog: https://www.939.me/
 #   推荐使用5.5以上内核直接开启的bbr速度最佳
-#       translation into english by SETANTAZVPN
 #=================================================
 
 sh_ver="1.4.0"
@@ -18,6 +17,31 @@ github="https://raw.githubusercontent.com/chiakge/Linux-NetSpeed/master"
 
 Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Red_background_prefix="\033[41;37m" && Font_color_suffix="\033[0m"
 Info="${Green_font_prefix}[info]${Font_color_suffix}"
+
+# --- fetch_run: unduh script lalu jalankan, dengan verifikasi (fail-closed) ---
+# Dulu: `bash <(wget -qO- URL)` -> kalau 404, bash mengeksekusi HTML error.
+fetch_run() {
+	local url="$1"; shift
+	local tmp
+	tmp="$(mktemp)" || return 1
+	if ! curl -fsSL --connect-timeout 10 --max-time 120 -o "$tmp" "$url"; then
+		echo -e "${Red_font_prefix}[error]${Font_color_suffix} Gagal unduh: $url" >&2
+		rm -f "$tmp"; return 1
+	fi
+	if [ ! -s "$tmp" ] || head -c 200 "$tmp" | grep -qiE '<!doctype|<html|404: not found'; then
+		echo -e "${Red_font_prefix}[error]${Font_color_suffix} Respons tidak valid: $url" >&2
+		rm -f "$tmp"; return 1
+	fi
+	if ! bash -n "$tmp" 2>/dev/null; then
+		echo -e "${Red_font_prefix}[error]${Font_color_suffix} Syntax error: $url" >&2
+		rm -f "$tmp"; return 1
+	fi
+	bash "$tmp" "$@"
+	local rc=$?
+	rm -f "$tmp"
+	return $rc
+}
+
 Error="${Red_font_prefix}[error]${Font_color_suffix}"
 Tip="${Green_font_prefix}[note]${Font_color_suffix}"
 
@@ -31,16 +55,41 @@ installbbr(){
 		yum install -y ${github}/bbr/${release}/${version}/${bit}/kernel-ml-headers-${kernel_version}.rpm
 		yum install -y ${github}/bbr/${release}/${version}/${bit}/kernel-ml-devel-${kernel_version}.rpm
 	elif [[ "${release}" == "debian" || "${release}" == "ubuntu" ]]; then
-		mkdir bbr && cd bbr
-		wget https://security.debian.org/debian-security/pool/updates/main/o/openssl/libssl1.1_1.1.1d-0+deb10u2_amd64.deb
-		wget -N ${github}/bbr/debian-ubuntu/linux-headers-${kernel_version}-all.deb
-		wget -N ${github}/bbr/debian-ubuntu/${bit}/linux-headers-${kernel_version}.deb
-		wget -N ${github}/bbr/debian-ubuntu/${bit}/linux-image-${kernel_version}.deb
-	
-		dpkg -i libssl1.1_1.1.1d-0+deb10u2_amd64.deb
-		dpkg -i linux-headers-${kernel_version}-all.deb
-		dpkg -i linux-headers-${kernel_version}.deb
-		dpkg -i linux-image-${kernel_version}.deb
+		rm -rf bbr && mkdir -p bbr && cd bbr || return 1
+		# Unduh ke file lokal, verifikasi dulu, baru dpkg.
+		# Dulu: `wget` tanpa cek -> kalau 404, dpkg -i gagal separuh jalan
+		# dan kernel bisa tertinggal dalam kondisi tidak konsisten.
+		_debs=(
+			"https://security.debian.org/debian-security/pool/updates/main/o/openssl/libssl1.1_1.1.1d-0+deb10u2_amd64.deb"
+			"${github}/bbr/debian-ubuntu/linux-headers-${kernel_version}-all.deb"
+			"${github}/bbr/debian-ubuntu/${bit}/linux-headers-${kernel_version}.deb"
+			"${github}/bbr/debian-ubuntu/${bit}/linux-image-${kernel_version}.deb"
+		)
+		_ok=1
+		for _u in "${_debs[@]}"; do
+			_f="$(basename "$_u")"
+			if ! curl -fsSL --connect-timeout 15 --max-time 300 -o "$_f" "$_u"; then
+				echo -e "${Red_font_prefix}[error]${Font_color_suffix} Gagal unduh $_f" >&2
+				_ok=0; break
+			fi
+			# paket .deb adalah arsip ar -> magic "!<arch>"
+			if ! head -c 7 "$_f" | grep -q '!<arch>'; then
+				echo -e "${Red_font_prefix}[error]${Font_color_suffix} $_f bukan .deb valid" >&2
+				_ok=0; break
+			fi
+		done
+		if [ "$_ok" -ne 1 ]; then
+			echo -e "${Red_font_prefix}[error]${Font_color_suffix} Instalasi kernel dibatalkan (unduhan gagal)." >&2
+			cd .. && rm -rf bbr
+			return 1
+		fi
+
+		for _f in libssl1.1_1.1.1d-0+deb10u2_amd64.deb \
+		          "linux-headers-${kernel_version}-all.deb" \
+		          "linux-headers-${kernel_version}.deb" \
+		          "linux-image-${kernel_version}.deb"; do
+			dpkg -i "$_f" || { echo -e "${Red_font_prefix}[error]${Font_color_suffix} dpkg gagal: $_f" >&2; }
+		done
 		cd .. && rm -rf bbr
 	fi
 	detele_kernel
@@ -92,9 +141,9 @@ installlot(){
 		yum install -y ${github}/lotserver/${release}/${version}/${bit}/kernel-headers-${kernel_version}.rpm
 		yum install -y ${github}/lotserver/${release}/${version}/${bit}/kernel-devel-${kernel_version}.rpm
 	elif [[ "${release}" == "ubuntu" ]]; then
-		bash <(wget -qO- "${github}/Debian_Kernel.sh")
+		fetch_run "${github}/Debian_Kernel.sh"
 	elif [[ "${release}" == "debian" ]]; then
-		bash <(wget -qO- "${github}/Debian_Kernel.sh")
+		fetch_run "${github}/Debian_Kernel.sh"
 	fi
 	detele_kernel
 	BBR_grub
@@ -217,7 +266,7 @@ startlotserver(){
 		apt-get update
 		apt-get install ethtool
 	fi
-	bash <(wget -qO- https://raw.githubusercontent.com/chiakge/lotServer/master/Install.sh) install
+	fetch_run https://raw.githubusercontent.com/chiakge/lotServer/master/Install.sh install
 	sed -i '/advinacc/d' /appex/etc/config
 	sed -i '/maxmode/d' /appex/etc/config
 	echo -e "advinacc=\"1\"
@@ -261,7 +310,7 @@ remove_all(){
 	sed -i '/net.ipv4.tcp_slow_start_after_idle/d' /etc/sysctl.conf
 	sed -i '/net.ipv4.ip_forward/d' /etc/sysctl.conf
 	if [[ -e /appex/bin/lotServer.sh ]]; then
-		bash <(wget -qO- https://github.com/MoeClub/lotServer/raw/master/Install.sh) uninstall
+		fetch_run https://github.com/MoeClub/lotServer/raw/master/Install.sh uninstall
 	fi
 	clear
 	echo -e "${Info}:Clearing is accelerated to completion."
@@ -302,9 +351,15 @@ net.ipv4.tcp_slow_start_after_idle = 0
 # forward ipv4
 net.ipv4.ip_forward = 1">>/etc/sysctl.conf
 	sysctl -p
-	echo "*               soft    nofile           1000000
-*               hard    nofile          1000000">/etc/security/limits.conf
-	echo "ulimit -SHn 1000000">>/etc/profile
+	# Dulu: menimpa TOTAL /etc/security/limits.conf -> aturan bawaan sistem
+	# (termasuk limit untuk service) hilang. Sekarang pakai drop-in.
+	cat > /etc/security/limits.d/99-vpn-nofile.conf <<'LIMEOF'
+*               soft    nofile           1000000
+*               hard    nofile          1000000
+LIMEOF
+	chmod 644 /etc/security/limits.d/99-vpn-nofile.conf
+	# idempoten: jangan append ulimit berulang ke /etc/profile
+	grep -q 'ulimit -SHn 1000000' /etc/profile || echo "ulimit -SHn 1000000" >> /etc/profile
 	read -p "The system optimization configuration needs to be restarted to take effect. Do you want to restart now? ? [Y/n] :" yn
 	[ -z "${yn}" ] && yn="y"
 	if [[ $yn == [Yy] ]]; then

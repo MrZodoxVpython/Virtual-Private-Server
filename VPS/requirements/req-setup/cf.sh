@@ -2,7 +2,9 @@
 
 #String/Request Data
 #Getting
-MYIP=$(wget -qO- ipinfo.io/ip);
+# MYIP tidak dipakai di script ini; dulu tetap memanggil jaringan
+# (wget -qO- ...) yang menambah latensi/timeout. Ambil dari cache lokal saja.
+MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 #MYIP=$(wget -qO- https://ipv4.icanhazip.com);
 #MYIP=$(wget -qO- https://ipv6.icanhazip.com);
 clear

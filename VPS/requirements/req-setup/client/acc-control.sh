@@ -21,8 +21,8 @@ declare -A PROTOCOL_TAGS=(
   ["trojan"]="trojanws trojangrpc"
 )
 
-mkdir -p "$LOCKED_DATE_DIR" "$LOCKED_BACKUP_DIR" "$(dirname "$LOG_FILE")"
-touch "$LOG_FILE"
+# Catatan: pembuatan direktori dilakukan di setup_dirs_and_files(),
+# bukan di top-level — supaya `--help` tidak error saat bukan root.
 
 function log_action() {
   local action="$1"
@@ -53,11 +53,15 @@ function list_locked_accounts() {
       if [[ "$line" =~ ^#![[:space:]]*([a-zA-Z0-9_]+)[[:space:]]+locked ]]; then
         username="${BASH_REMATCH[1]}"
         locked_users+=("$current_tag - $username")
-      elif [[ "$line" =~ ^###[[:space:]]+([a-zA-Z0-9_]+)[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-        username="${BASH_REMATCH[1]}"
-        next_index=$((j+1))
-        if (( next_index < ${#block_lines[@]} )) && [[ "${block_lines[next_index]}" == "##LOCK##" ]]; then
-          locked_users+=("$current_tag - $username")
+      else
+        # Marker non-trojan: "### / #& / #$  <user> <tanggal>" diikuti ##LOCK##
+        read -r lprefix luser ldate _rest <<< "$line"
+        if [[ ( "$lprefix" == "###" || "$lprefix" == "#&" || "$lprefix" == '#$' ) \
+              && "$ldate" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+          next_index=$((j+1))
+          if (( next_index < ${#block_lines[@]} )) && [[ "${block_lines[next_index]}" == "##LOCK##" ]]; then
+            locked_users+=("$current_tag - $luser")
+          fi
         fi
       fi
     done
@@ -73,8 +77,25 @@ function list_locked_accounts() {
   fi
 }
 
+# Prefix komentar penanda akun, sesuai yang ditulis script add-*.sh:
+#   vmess  -> "###"  (xray/vmess/add-ws.sh)
+#   vless  -> "#&"   (xray/vless/add-vless.sh)
+#   ss     -> "#$"   (xray/shadowshocks/add-ssws.sh)
+#   trojan -> "#!"   (token menempel di baris user, bukan marker terpisah)
+# Dulu lock manual meng-hardcode "###" untuk SEMUA protokol, jadi akun
+# vless ("#&") dan ss ("#$") tidak pernah ketemu -> "tidak ditemukan".
+function account_marker_prefix() {
+  case "$1" in
+    vmess) printf '###' ;;
+    vless) printf '#&' ;;
+    ss)    printf '#$' ;;
+    *)     printf '' ;;
+  esac
+}
+
 function save_original_date() {
-  echo "$3" > "$LOCKED_DATE_DIR/${1}_${2}.date"
+  mkdir -p "$LOCKED_DATE_DIR" 2>/dev/null || return 1
+  echo "$3" > "$LOCKED_DATE_DIR/${1}_${2}.date" || return 1
 }
 
 function get_original_date() {
@@ -87,7 +108,8 @@ function remove_original_date() {
 }
 
 function save_backup_line() {
-  echo "$3" > "$LOCKED_BACKUP_DIR/${1}_${2}.txt"
+  mkdir -p "$LOCKED_BACKUP_DIR" 2>/dev/null || return 1
+  echo "$3" > "$LOCKED_BACKUP_DIR/${1}_${2}.txt" || return 1
 }
 
 function get_backup_line() {
@@ -157,10 +179,28 @@ function process_account_in_tag() {
       orig_date_esc=$(escape_sed "$orig_date")
       backup_line_esc=$(escape_sed "$backup_line")
 
-      sed -i "${abs_line_num}s@locked\$@${orig_date_esc}@" "$CONFIG_FILE"
+      # Trojan TIDAK dihapus saat lock: tanggal diganti "locked" dan
+      # password diganti "locked" (klien jadi tak bisa dipakai). Jadi unlock
+      # harus MENGEMBALIKAN nilai, bukan menghapus baris config.
+      # BUG LAMA: `sed i` menyisipkan backup SEBELUM baris lama tanpa
+      # menghapusnya -> baris terduplikasi, dan bila backup kosong baris
+      # config asli hilang.
+      if ! sed -i "${abs_line_num}s@locked\$@${orig_date_esc}@" "$CONFIG_FILE"; then
+        echo "❌ Gagal memulihkan tanggal '$target_user' ($tag)." >&2
+        return 3
+      fi
 
-      sed -i "$((abs_line_num + 1))d" "$CONFIG_FILE"
-      sed -i "$((abs_line_num + 1))i ${backup_line_esc}" "$CONFIG_FILE"
+      local orig_pass
+      orig_pass=$(printf '%s\n' "$backup_line" \
+        | sed -n 's/.*"password"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+      if [[ -n "$orig_pass" ]]; then
+        local orig_pass_esc
+        orig_pass_esc=$(escape_sed "$orig_pass")
+        if ! sed -i "$((abs_line_num + 1))s@\"password\": \"locked\"@\"password\": \"${orig_pass_esc}\"@" "$CONFIG_FILE"; then
+          echo "❌ Gagal memulihkan password '$target_user' ($tag)." >&2
+          return 3
+        fi
+      fi
 
       remove_original_date "$target_user" "$tag"
       remove_backup_line "$target_user" "$tag"
@@ -169,9 +209,17 @@ function process_account_in_tag() {
       return 1
     fi
   else
+    local prefix
+    prefix=$(account_marker_prefix "$proto")
+
+    # Parse baris marker tanpa regex: "$prefix <user> <tanggal>".
+    # Regex tidak dipakai karena prefix ss ("#$") bertabrakan dengan
+    # anchor akhir-baris pada [[ =~ ]].
     local line_num_in_block=-1
+    local muser mdate
     for i in "${!block_lines[@]}"; do
-      if [[ "${block_lines[i]}" =~ ^###[[:space:]]+$target_user_esc[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+      read -r mprefix muser mdate _rest <<< "${block_lines[i]}"
+      if [[ "$mprefix" == "$prefix" && "$muser" == "$target_user" && "$mdate" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
         line_num_in_block=$i
         break
       fi
@@ -184,11 +232,21 @@ function process_account_in_tag() {
 
     if [[ "$action" == "lock" ]]; then
       [[ "$next_line" == "##LOCK##" ]] && { echo "✅ Akun '$target_user' sudah dikunci di $tag."; return 2; }
-      [[ "${block_lines[line_num_in_block]}" =~ ([0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] && save_original_date "$target_user" "$tag" "${BASH_REMATCH[1]}"
-      save_backup_line "$target_user" "$tag" "$next_line"
+      local save_date="$mdate"
 
-      sed -i "$abs_line_num"d "$CONFIG_FILE"
-      sed -i "$((abs_line_num))i ##LOCK##" "$CONFIG_FILE"
+      # Fail-closed: kalau backup/ tanggal gagal disimpan, JANGAN ubah config.
+      # Dulu kegagalan ini diabaikan -> baris config terhapus permanen.
+      if ! save_original_date "$target_user" "$tag" "$save_date" \
+         || ! save_backup_line "$target_user" "$tag" "$next_line"; then
+        echo "❌ Gagal menyimpan backup '$target_user' ($tag). Lock dibatalkan." >&2
+        return 3
+      fi
+
+      sed -i "$abs_line_num"d "$CONFIG_FILE" \
+        && sed -i "$((abs_line_num))i ##LOCK##" "$CONFIG_FILE" || {
+          echo "❌ Gagal menulis $CONFIG_FILE saat mengunci '$target_user'." >&2
+          return 3
+        }
 
       log_action "LOCK" "$target_user" "$proto" "$tag"
       echo "✅ Akun '$target_user' berhasil dikunci di $tag."
@@ -200,12 +258,21 @@ function process_account_in_tag() {
       orig_line=$(get_backup_line "$target_user" "$tag")
       local orig_date=$(get_original_date "$target_user" "$tag")
 
-      sed -i "$((abs_line_num))d" "$CONFIG_FILE"
-      if [[ -n "$orig_line" ]]; then
-        sed -i "$((abs_line_num - 1))d" "$CONFIG_FILE"
-        sed -i "$((abs_line_num - 1))i ### $target_user $orig_date" "$CONFIG_FILE"
-        sed -i "$((abs_line_num))i $orig_line" "$CONFIG_FILE"
+      if [[ -z "$orig_line" ]]; then
+        echo "❌ Backup baris '$target_user' ($tag) hilang — tidak bisa unlock." >&2
+        return 3
       fi
+
+      # Kembalikan marker bertanggal + baris config aslinya.
+      local orig_date_esc
+      orig_date_esc=$(escape_sed "$orig_date")
+      local orig_line_esc
+      orig_line_esc=$(escape_sed "$orig_line")
+
+      sed -i "$((abs_line_num))d" "$CONFIG_FILE" \
+        && sed -i "$((abs_line_num - 1))d" "$CONFIG_FILE" \
+        && sed -i "$((abs_line_num - 1))i ${prefix} ${target_user} ${orig_date_esc}" "$CONFIG_FILE" \
+        && sed -i "$((abs_line_num))i ${orig_line_esc}" "$CONFIG_FILE"
 
       remove_original_date "$target_user" "$tag"
       remove_backup_line "$target_user" "$tag"
@@ -224,43 +291,28 @@ function lock_unlock_account() {
   target_user_esc=$(printf '%s\n' "$target_user" | sed 's/[][\\/*.^$]/\\&/g')
   local changed=0
   local found=0
+  local failed=0
 
   for proto in "${!PROTOCOL_TAGS[@]}"; do
     for tag in ${PROTOCOL_TAGS[$proto]}; do
       process_account_in_tag "$target_user" "$target_user_esc" "$proto" "$tag" "$action"
       ret=$?
       (( ret == 1 || ret == 2 )) && { changed=1; found=1; }
+      (( ret == 3 )) && failed=1
     done
   done
 
-  [[ $found -eq 0 ]] && echo "❌ Akun '$target_user' tidak ditemukan di semua protokol."
+  # Jangan bilang "tidak ditemukan" kalau sebenarnya gagal menyimpan backup.
+  if (( failed == 1 )); then
+    echo "❌ Sebagian akun '$target_user' gagal diproses (lihat pesan di atas)." >&2
+  elif (( found == 0 )); then
+    echo "❌ Akun '$target_user' tidak ditemukan di semua protokol."
+  fi
   read -rp "Tekan Enter untuk kembali ke menu..."
 }
 
-function auto_lock_install() {
-#==================================================#
-# Author    : BENJAMIN WICKMAN
-# Supporter : TOKOMARD
-# WhatsApp  : 6285941868955
-# Discord   : benjaminwickman
-# Github    : MrZodoxVpython
-# Telegram  : MrZodoxVpython
-# Instagram : Benjamin.Wickman
-#==================================================#
-
-CONFIG_FILE="/etc/xray/config.json"
-LOCKED_DATE_DIR="/etc/xray/locked_dates"
-LOCKED_BACKUP_DIR="/etc/xray/locked_backup"
-LOG_FILE="/var/log/xray/akuncontrol.log"
 CRON_FILE="/etc/cron.d/auto-lock"
 MrZodoxVpython="/etc/xray/auto-locked.sh"
-
-declare -A PROTOCOL_TAGS=(
-  ["vmess"]="vmess vmessgrpc"
-  ["vless"]="vless vlessgrpc"
-  ["ss"]="ssws ssgrpc"
-  ["trojan"]="trojanws trojangrpc"
-)
 
 setup_dirs_and_files() {
   mkdir -p "$LOCKED_DATE_DIR" "$LOCKED_BACKUP_DIR" "$(dirname "$LOG_FILE")"
@@ -366,43 +418,88 @@ auto_lock_accounts() {
 }
 
 install_cronjob() {
-  touch /var/log/auto-lock.log
-  echo "Memasang cron job auto-lock di /etc/cron.d/auto-lock"
-  cat <<EOF > "$CRON_FILE"
+  # Fail-closed: dulu `cat > "$CRON_FILE"` gagal (permission/disk penuh)
+  # tapi script tetap mencetak "✅ Cron job terpasang."
+  if ! touch /var/log/auto-lock.log 2>/dev/null; then
+    echo "❌ Tidak bisa membuat /var/log/auto-lock.log"
+    return 1
+  fi
+  echo "Memasang cron job auto-lock di ${CRON_FILE}"
+  # PENTING: cron memanggil `--run`. Tanpa argumen, script membuka MENU
+  # interaktif -> cron akan menggantung selamanya menunggu input.
+  if ! cat > "$CRON_FILE" <<EOF
 # Auto-lock Xray VPN accounts at midnight every day
-0 0 * * * root /etc/xray/auto-locked.sh >> /var/log/auto-lock.log 2>&1 
-#0 0 * * * root /etc/xray/auto-lock.sh
+0 0 * * * root /etc/xray/auto-locked.sh --run >> /var/log/auto-lock.log 2>&1
 EOF
-  chmod 644 "$CRON_FILE"
+  then
+    echo "❌ Gagal menulis ${CRON_FILE}"
+    rm -f "$CRON_FILE" 2>/dev/null
+    return 1
+  fi
+  chmod 644 "$CRON_FILE" || { echo "❌ Gagal chmod ${CRON_FILE}"; return 1; }
   echo "✅ Cron job terpasang."
 
   echo "Memasang script Benjamin.Wickman di /etc/xray/auto-locked.sh"
-  wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/auto-locked.sh -O /etc/xray/auto-locked.sh && chmod +x /etc/xray/auto-locked.sh
+  if ! curl -fsSL --connect-timeout 10 --max-time 60 \
+        -o /etc/xray/auto-locked.sh.tmp \
+        https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/auto-locked.sh; then
+    echo "❌ Gagal mengunduh auto-locked.sh"
+    rm -f /etc/xray/auto-locked.sh.tmp
+    return 1
+fi
+if [ ! -s /etc/xray/auto-locked.sh.tmp ] || head -c 200 /etc/xray/auto-locked.sh.tmp | grep -qiE '<!doctype|<html|404: not found'; then
+    echo "❌ auto-locked.sh tidak valid"
+    rm -f /etc/xray/auto-locked.sh.tmp
+    return 1
+fi
+mv -f /etc/xray/auto-locked.sh.tmp /etc/xray/auto-locked.sh
+chmod +x /etc/xray/auto-locked.sh
   echo "✅ Script autolocked by Benjamin.WickmanXMrZodoxVpython terpasang."
 
 }
 
 show_usage() {
   echo "Usage:"
-  echo "  $0          --> menjalankan auto-lock"
+  echo "  $0            --> menu interaktif"
+  echo "  $0 --run      --> jalankan auto-lock sekarang (untuk cron)"
   echo "  $0 --install  --> setup direktori, file, dan pasang cron job"
 }
 
-if [[ "$1" == "--install" ]]; then
-  echo "=== Memulai instalasi auto-lock ==="
-  setup_dirs_and_files
-  install_cronjob
-  echo "=== Instalasi selesai ==="
-  exit 0
-fi
+# --- Dispatch CLI ---
+# Dulu seluruh script terkurung di dalam `function auto_lock_install()`,
+# sehingga blok ini tidak pernah dieksekusi: `--install` diabaikan dan
+# menu opsi 4 memanggil fungsi yang sama -> rekursi tanpa akhir.
+case "${1:-}" in
+  --install)
+    echo "=== Memulai instalasi auto-lock ==="
+    setup_dirs_and_files
+    install_cronjob || { echo "❌ Instalasi cron gagal."; exit 1; }
+    echo "=== Instalasi selesai ==="
+    exit 0
+    ;;
+  --run)
+    setup_dirs_and_files
+    auto_lock_accounts
+    exit 0
+    ;;
+  --help|-h)
+    show_usage
+    exit 0
+    ;;
+  "")
+    # Menu butuh direktori backup/log. Dulu mkdir ada di top-level; setelah
+    # di-unwrap, jalur menu tidak pernah membuatnya -> save_backup_line gagal
+    # diam-diam dan unlock tidak bisa memulihkan baris config.
+    setup_dirs_and_files
+    ;;
+  *)
+    echo "Argumen tidak dikenal: $1" >&2
+    show_usage >&2
+    exit 2
+    ;;
+esac
 
-# Jika bukan install, jalankan auto-lock normal
-setup_dirs_and_files
-auto_lock_accounts
-
-
-}
-
+# --- Menu interaktif ---
 while true; do
   clear
   echo "=== MENU KUNCI AKUN Xray VPN ==="
@@ -416,7 +513,15 @@ while true; do
     1) clear; list_locked_accounts; read -rp "Tekan Enter untuk kembali ke menu...";;
     2) clear; lock_unlock_account "lock";;
     3) clear; lock_unlock_account "unlock";;
-    4) clear; auto_lock_install "--install";;
+    4) clear
+       echo "=== Memulai instalasi auto-lock ==="
+       setup_dirs_and_files
+       if install_cronjob; then
+         echo "=== Instalasi selesai ==="
+       else
+         echo "❌ Instalasi gagal."
+       fi
+       read -rp "Tekan Enter untuk kembali ke menu..." ;;
     0) echo "Bye!"; exit 0;;
     *) echo "Pilihan tidak valid."; sleep 1;;
   esac

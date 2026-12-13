@@ -20,8 +20,7 @@ declare -A PROTOCOL_TAGS=(
   ["trojan"]="trojanws trojangrpc"
 )
 
-mkdir -p "$LOCKED_DATE_DIR" "$LOCKED_BACKUP_DIR" "$(dirname "$LOG_FILE")"
-touch "$LOG_FILE"
+# Pembuatan direktori dilakukan di dispatch bawah, bukan top-level.
 
 log_action() {
   local action="$1"
@@ -34,11 +33,13 @@ log_action() {
 }
 
 save_original_date() {
-  echo "$3" > "$LOCKED_DATE_DIR/${1}_${2}.date"
+  mkdir -p "$LOCKED_DATE_DIR" 2>/dev/null || return 1
+  echo "$3" > "$LOCKED_DATE_DIR/${1}_${2}.date" || return 1
 }
 
 save_backup_line() {
-  echo "$3" > "$LOCKED_BACKUP_DIR/${1}_${2}.txt"
+  mkdir -p "$LOCKED_BACKUP_DIR" 2>/dev/null || return 1
+  echo "$3" > "$LOCKED_BACKUP_DIR/${1}_${2}.txt" || return 1
 }
 
 auto_lock_accounts() {
@@ -76,11 +77,18 @@ auto_lock_accounts() {
               fi
               abs_line_num=$((tag_line_num + 1 + i))
 
-              save_original_date "$username" "$tag" "$exp"
-              save_backup_line "$username" "$tag" "$next_line"
+              # Fail-closed: jangan sentuh config kalau backup gagal.
+              if ! save_original_date "$username" "$tag" "$exp" \
+                 || ! save_backup_line "$username" "$tag" "$next_line"; then
+                echo "❌ Gagal backup '$username' ($tag) — dilewati" >&2
+                continue
+              fi
 
-              sed -i "${abs_line_num}s/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\$/locked/" "$CONFIG_FILE"
-              sed -i "$((abs_line_num + 1))s@\"password\"[[:space:]]*:[[:space:]]*\"[^\"]*\"@\"password\": \"locked\"@" "$CONFIG_FILE"
+              if ! sed -i "${abs_line_num}s/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\$/locked/" "$CONFIG_FILE" \
+                 || ! sed -i "$((abs_line_num + 1))s@\"password\"[[:space:]]*:[[:space:]]*\"[^\"]*\"@\"password\": \"locked\"@" "$CONFIG_FILE"; then
+                echo "❌ Gagal menulis config untuk '$username' ($tag)" >&2
+                continue
+              fi
 
               log_action "LOCK" "$username" "$proto" "$tag"
               locked_any=true
@@ -108,13 +116,25 @@ auto_lock_accounts() {
               next_line="${block_lines[next_index]}"
             fi
             if (( exp_ts < today_ts )) && [[ "$next_line" != "##LOCK##" ]]; then
-              #abs_line_num=$((tag_line_num + 1 + next_index)) #tidak mengacu pada baris komentar tanggal user
-              abs_line_num=$((tag_line_num + 1 + i))
-              save_original_date "$username" "$tag" "$exp"
-              save_backup_line "$username" "$tag" "$next_line"
+              # Baris yang diganti adalah baris CONFIG (tepat setelah marker),
+              # bukan baris marker. Dulu `abs_line_num` menunjuk baris marker
+              # sehingga marker "### user tanggal" TERHAPUS dan diganti
+              # ##LOCK## -> username hilang dan acc-control.sh tidak bisa
+              # menemukan akun itu lagi untuk di-unlock.
+              abs_line_num=$((tag_line_num + 1 + i + 1))
 
-              sed -i "${abs_line_num}d" "$CONFIG_FILE"
-              sed -i "$((abs_line_num))i ##LOCK##" "$CONFIG_FILE"
+              # Fail-closed: jangan hapus baris config kalau backup gagal.
+              if ! save_original_date "$username" "$tag" "$exp" \
+                 || ! save_backup_line "$username" "$tag" "$next_line"; then
+                echo "❌ Gagal backup '$username' ($tag) — dilewati" >&2
+                continue
+              fi
+
+              if ! sed -i "${abs_line_num}d" "$CONFIG_FILE" \
+                 || ! sed -i "$((abs_line_num))i ##LOCK##" "$CONFIG_FILE"; then
+                echo "❌ Gagal menulis config untuk '$username' ($tag)" >&2
+                continue
+              fi
 
               log_action "LOCK" "$username" "$proto" "$tag"
               locked_any=true
@@ -128,14 +148,43 @@ auto_lock_accounts() {
 
   if $locked_any; then
     echo "🔄 Restarting Xray service..."
-    systemctl restart xray
+    if ! systemctl restart xray; then
+      echo "❌ Gagal restart xray — periksa /etc/xray/config.json" >&2
+      return 1
+    fi
   fi
 
 }
 
-# Setup direktori dan file log
-mkdir -p "$LOCKED_DATE_DIR" "$LOCKED_BACKUP_DIR" "$(dirname "$LOG_FILE")"
-touch "$LOG_FILE"
-
-# Jalankan fungsi auto lock akun
-auto_lock_accounts
+# --- Dispatch ---
+# `--run` (dipakai cron) menjalankan auto-lock langsung tanpa menu.
+# Tanpa argumen tetap dijalankan, untuk kompatibilitas.
+case "${1:-}" in
+  --run|"")
+    # Preflight: dulu script lanjut walau config tak terbaca / log tak bisa
+    # dibuat. Akibatnya cron "sukses" tanpa melakukan apa pun, dan pesan
+    # Permission denied berulang tiap menit tanpa ada yang tahu.
+    if [[ ! -r "$CONFIG_FILE" ]]; then
+      echo "❌ Tidak bisa membaca $CONFIG_FILE (jalankan sebagai root)" >&2
+      exit 1
+    fi
+    if ! mkdir -p "$LOCKED_DATE_DIR" "$LOCKED_BACKUP_DIR" "$(dirname "$LOG_FILE")" 2>/dev/null; then
+      echo "❌ Tidak bisa membuat direktori backup/log" >&2
+      exit 1
+    fi
+    if ! touch "$LOG_FILE" 2>/dev/null; then
+      echo "❌ Tidak bisa membuat $LOG_FILE" >&2
+      exit 1
+    fi
+    auto_lock_accounts
+    ;;
+  --help|-h)
+    echo "Usage: $0 [--run]"
+    echo "  --run   jalankan auto-lock akun sekarang (dipakai cron)"
+    ;;
+  *)
+    echo "Argumen tidak dikenal: $1" >&2
+    echo "Usage: $0 [--run]" >&2
+    exit 2
+    ;;
+esac

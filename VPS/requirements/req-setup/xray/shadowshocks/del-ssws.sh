@@ -11,7 +11,21 @@ LIGHT='\033[0;37m'
 #==========================================
 
 # Cek IP VPS
-MYIP=$(wget -qO- ipv4.icanhazip.com)
+# IP publik dengan fallback berlapis. Dulu `MYIP=$(wget -qO- ...)`:
+# kalau jaringan/DNS gagal, MYIP kosong dan link config tercetak
+# sebagai "http://:81/..." (host hilang).
+_get_myip() {
+    local ip
+    for src in https://ipv4.icanhazip.com https://ifconfig.co https://api.ipify.org; do
+        ip="$(curl -fsSL --connect-timeout 8 --max-time 15 "$src" 2>/dev/null | tr -d '[:space:]')"
+        if printf '%s' "$ip" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+            printf '%s' "$ip"; return 0
+        fi
+    done
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    printf '%s' "$ip"
+}
+MYIP="$(_get_myip)"
 IZIN=$(curl -s ipv4.icanhazip.com | grep "$MYIP")
 if [[ "$MYIP" == "$MYIP" ]]; then
     echo -e "${NC}${GREEN}Permission Accepted...${NC}"

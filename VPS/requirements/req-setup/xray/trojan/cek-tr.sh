@@ -22,7 +22,21 @@ NC='\033[0m'
 
 
 # Getting Ip Permit
-MYIP=$(wget -qO- ipv4.icanhazip.com)
+# IP publik dengan fallback berlapis. Dulu `MYIP=$(wget -qO- ...)`:
+# kalau jaringan/DNS gagal, MYIP kosong dan link config tercetak
+# sebagai "http://:81/..." (host hilang).
+_get_myip() {
+    local ip
+    for src in https://ipv4.icanhazip.com https://ifconfig.co https://api.ipify.org; do
+        ip="$(curl -fsSL --connect-timeout 8 --max-time 15 "$src" 2>/dev/null | tr -d '[:space:]')"
+        if printf '%s' "$ip" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+            printf '%s' "$ip"; return 0
+        fi
+    done
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    printf '%s' "$ip"
+}
+MYIP="$(_get_myip)"
 # Cek permission IP — cache lokal 24 jam (dulu fetch GitHub tiap run = kill-switch remote)
 IPMINI_CACHE="/etc/xray/ipmini"
 if [ ! -s "$IPMINI_CACHE" ] || [ $(( $(date +%s) - $(stat -c %Y "$IPMINI_CACHE" 2>/dev/null || echo 0) )) -gt 86400 ]; then

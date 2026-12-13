@@ -16,7 +16,9 @@ LIGHT='\033[0;37m'
 y="\033[0;1;37m"
 wh="\033[0m"
 # Getting
-MYIP=$(wget -qO- ipv4.icanhazip.com);
+# MYIP tidak dipakai di script ini; dulu tetap memanggil jaringan
+# (wget -qO- ...) yang menambah latensi/timeout. Ambil dari cache lokal saja.
+MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 echo "Checking VPS"
 clear
 echo -e "\e[33m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"

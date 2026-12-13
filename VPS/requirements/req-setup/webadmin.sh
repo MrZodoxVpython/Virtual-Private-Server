@@ -42,15 +42,44 @@ function menu_webadmin() {
             apt update && apt install -y php php-fpm curl unzip software-properties-common debian-keyring debian-archive-keyring apt-transport-https
 
             # Install Caddy
-            curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-            curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list
-            apt update && apt install caddy -y
+            # Dulu: `curl -1sLf ... | gpg --dearmor -o <keyring>` tanpa cek.
+            # Kalau unduhan gagal, gpg membuat keyring KOSONG dan apt lalu
+            # menolak repo (atau lebih buruk: memakai repo tanpa verifikasi).
+            if curl -fsSL --connect-timeout 10 --max-time 60 \
+                    -o /tmp/caddy.gpg.key \
+                    'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+               && [ -s /tmp/caddy.gpg.key ] \
+               && gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg /tmp/caddy.gpg.key; then
+                rm -f /tmp/caddy.gpg.key
+                if curl -fsSL --connect-timeout 10 --max-time 60 \
+                        -o /tmp/caddy-stable.list \
+                        'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+                   && [ -s /tmp/caddy-stable.list ]; then
+                    install -m 644 /tmp/caddy-stable.list /etc/apt/sources.list.d/caddy-stable.list
+                    rm -f /tmp/caddy-stable.list
+                    apt update && apt install caddy -y
+                else
+                    rm -f /tmp/caddy-stable.list
+                    echo -e "${YELLOW}⚠ Repo Caddy gagal diunduh — Caddy dilewati.${NC}"
+                fi
+            else
+                rm -f /tmp/caddy.gpg.key
+                echo -e "${YELLOW}⚠ GPG key Caddy gagal diunduh — Caddy dilewati.${NC}"
+            fi
 
             PHP_VERSION=$(php -r "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;")
             PHP_FPM_SERVICE="php${PHP_VERSION}-fpm"
 
             echo -e "${YELLOW}🌐 Masukkan domain website kamu (Contoh: panel.tokomard.store):${NC}"
             read -p "➤ " DOMAIN_PANEL
+            # Validasi: domain kosong/spasi membuat blok Caddyfile tanpa host
+            # -> `caddy validate` gagal dan SELURUH situs ikut mati.
+            DOMAIN_PANEL="$(printf '%s' "$DOMAIN_PANEL" | tr -d '[:space:]')"
+            if ! printf '%s' "$DOMAIN_PANEL" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$'; then
+                echo -e "${RED}❌ Domain tidak valid: '${DOMAIN_PANEL}'${NC}"
+                read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
+                menu_webadmin
+            fi
 
             # Ambil domain untuk Xray dari file
             XRAY_DOMAIN=$(cat /etc/xray/scdomain)
@@ -62,7 +91,22 @@ function menu_webadmin() {
             fi
             
             mkdir -p /var/www/html
-            curl -s https://raw.githubusercontent.com/MrZodoxVpython/Website-Tokomard-Panel -o /var/www/html
+            # Dulu: `curl -s <url-repo> -o /var/www/html` -> menulis ke direktori = gagal.
+            # Yang benar: clone/unduh isi repo ke subdirektori.
+            PANEL_DIR=/var/www/html/Website-Tokomard-Panel
+            rm -rf "$PANEL_DIR"
+            mkdir -p "$PANEL_DIR"
+            if command -v git >/dev/null 2>&1; then
+                git clone --depth 1 https://github.com/MrZodoxVpython/Website-Tokomard-Panel "$PANEL_DIR" >/dev/null 2>&1 || true
+            fi
+            if [ ! -f "$PANEL_DIR/index.php" ]; then
+                curl -fsSL https://raw.githubusercontent.com/MrZodoxVpython/Website-Tokomard-Panel/main/index.php \
+                    -o "$PANEL_DIR/index.php" || {
+                        echo -e "${RED}❌ Gagal mengunduh panel${NC}"
+                        read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
+                        menu_webadmin
+                    }
+            fi
             chown -R www-data:www-data /var/www/html
 
             cat > /etc/caddy/Caddyfile <<EOF
@@ -118,10 +162,28 @@ EOF
         2)
             banner
             mkdir -p /var/www/html/panel
-            curl -s https://raw.githubusercontent.com/MrZodoxVpython/Website-Tokomard-Panel/main/index.php -o /var/www/html/index.php
+            # Dulu: `curl -s ... -o /var/www/html/index.php` tanpa -f -> 404
+            # tersimpan sebagai index.php berisi "404: Not Found".
+            curl -fsSL https://raw.githubusercontent.com/MrZodoxVpython/Website-Tokomard-Panel/main/index.php \
+                -o /var/www/html/index.php || {
+                    echo -e "${RED}❌ Gagal mengunduh index.php${NC}"
+                    read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
+                    menu_webadmin
+                }
             echo -e "${GREEN}🔧 Menjalankan PHP Web Server di port 8080...${NC}"
-            nohup php -S 0.0.0.0:8080 -t /var/www/html/ >/dev/null 2>&1 &
-            echo -e "${GREEN}✅ Web panel aktif di: http://${IPVPS}:8080${NC}"
+            # Dulu: `nohup php -S 0.0.0.0:8080 &` tanpa cek. Kalau port sudah
+            # dipakai, proses mati diam-diam tapi pesan "✅ aktif" tetap tampil.
+            if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q ':8080 '; then
+                echo -e "${YELLOW}⚠ Port 8080 sudah dipakai — server lama dibiarkan.${NC}"
+            else
+                nohup php -S 0.0.0.0:8080 -t /var/www/html/ >/var/log/php-webadmin.log 2>&1 &
+                sleep 2
+                if pgrep -f 'php -S 0.0.0.0:8080' >/dev/null 2>&1; then
+                    echo -e "${GREEN}✅ Web panel aktif di: http://${IPVPS}:8080${NC}"
+                else
+                    echo -e "${RED}❌ PHP server gagal start. Lihat /var/log/php-webadmin.log${NC}"
+                fi
+            fi
             read -n 1 -s -r -p "Tekan tombol apapun untuk kembali..."
             menu_webadmin
             ;;
