@@ -268,11 +268,55 @@ if [ -f "${WORK}/versi" ]; then
   install -m 644 "${WORK}/versi" "${LOCAL_VER}" 2>/dev/null || true
 fi
 
+# ---------- 4b. self-update: updater memperbarui dirinya sendiri ----------
+# BUG: /usr/bin/update TIDAK pernah ada di FILES, jadi updater tidak pernah
+# memperbarui dirinya. VPS yang masih memakai versi lama (mis. 45 entry)
+# akan SELAMANYA melewatkan file yang ditambahkan belakangan (auto-lock.sh,
+# auto-locked.sh, add-*, del-*, backup, restore, running, webadmin, ...)
+# karena daftar FILES-nya ikut versi lama. Perbaikannya harus dua tahap:
+# tahap ini memasang updater baru, lalu user menjalankan `update` sekali lagi.
+SELF_URL="https://raw.githubusercontent.com/${GITHUB_USER}/${GITHUB_REPO}/${GITHUB_BRANCH}/VPS/update.sh"
+SELF_TARGET="/usr/bin/update"
+SELF_PENDING=0
+
+if curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 60 \
+     -o "${WORK}/self" "$SELF_URL" 2>/dev/null && [ -s "${WORK}/self" ]; then
+  if head -c 64 "${WORK}/self" | grep -q '^#!/bin/bash' \
+     && bash -n "${WORK}/self" 2>/dev/null; then
+    self_remote="$(sha256sum "${WORK}/self" | awk '{print $1}')"
+    self_local="$(sha256sum "$SELF_TARGET" 2>/dev/null | awk '{print $1}')"
+    if [ "$self_remote" != "$self_local" ]; then
+      SELF_PENDING=1
+    fi
+  else
+    echo -e "${yellow}⚠️  Updater dari GitHub tidak valid — /usr/bin/update tidak diubah.${NC}"
+  fi
+fi
+
 # ---------- 5. restart layanan ----------
 echo ""
 echo -e "${yellow}🔄 Merestart layanan...${NC}"
 systemctl restart nginx 2>/dev/null && echo -e "${green}✅ Nginx${NC}" || echo -e "${red}⚠️  Nginx gagal restart${NC}"
 systemctl restart xray  2>/dev/null && echo -e "${green}✅ Xray${NC}"  || echo -e "${red}⚠️  Xray gagal restart${NC}"
+
+# Pasang updater baru paling akhir, setelah semua file lain selesai.
+# `mv` = atomic rename, aman walau file ini sedang dieksekusi oleh bash.
+if [ "$SELF_PENDING" -eq 1 ]; then
+  if install -m 755 "${WORK}/self" "${WORK}/update.new" \
+     && mv -f "${WORK}/update.new" "$SELF_TARGET"; then
+    echo ""
+    echo -e "${cyan}╔════════════════════════════════════════════════╗${NC}"
+    echo -e "${cyan}      ℹ  UPDATER DIPERBARUI${NC}"
+    echo -e "${cyan}╚════════════════════════════════════════════════╝${NC}"
+    echo -e "${yellow}   Daftar file di updater lama belum lengkap, jadi sebagian${NC}"
+    echo -e "${yellow}   file belum ikut terbarui. Jalankan sekali lagi:${NC}"
+    echo ""
+    echo -e "${green}       update${NC}"
+    echo ""
+  else
+    echo -e "${red}❌ Gagal memperbarui /usr/bin/update${NC}"
+  fi
+fi
 
 echo ""
 echo -e "${green}╔════════════════════════════════════════════════╗${NC}"
