@@ -69,12 +69,44 @@ exp2=$(( (d1 - d2) / 86400 ))
 exp3=$((exp2 + masaaktif))
 exp4=$(date -d "$exp3 days" +"%Y-%m-%d")
 
+# Kunci config: cron auto-lock bisa menulis bersamaan. Fallback no-op bila
+# helper belum terpasang (instalasi lama) supaya script tidak mati.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock   >/dev/null 2>&1 || xray_lock()   { return 0; }
+command -v xray_unlock >/dev/null 2>&1 || xray_unlock() { return 0; }
+xray_lock 30 || exit 1
+
 # Backup lalu ganti SEMUA baris user (ws & grpc), bukan hanya yang cocok pertama.
-cp -a /etc/xray/config.json "/etc/xray/config.json.bak.$(date +%Y%m%d%H%M%S)"
+BACKUP_LAST="/etc/xray/config.json.bak.$(date +%Y%m%d%H%M%S)"
+cp -a /etc/xray/config.json "$BACKUP_LAST"
 _tmp=$(mktemp)
 awk -v u="$user" -v ne="$exp4" '
   { if ($1=="#!" && $2==u) print "#! " u " " ne; else print $0 }
-' /etc/xray/config.json > "$_tmp" && mv "$_tmp" /etc/xray/config.json
+' /etc/xray/config.json > "$_tmp"
+
+# Tulis ke file asli (bukan `mv`) supaya inode, mode, dan owner config.json
+# tidak berubah mengikuti file sementara dari mktemp. Xray berjalan sebagai
+# www-data dan butuh mode/owner asli agar tetap bisa membaca config.
+if [ -s "$_tmp" ]; then
+    cat "$_tmp" > /etc/xray/config.json
+fi
+rm -f "$_tmp"
+
+# Lepas lock SEBELUM validasi/restart: xray -test membaca config dan restart
+# butuh waktu; menahan lock selama itu memblokir cron auto-lock.
+xray_unlock 2>/dev/null || true
+
+# Validasi SEBELUM restart: hasil awk yang rusak tidak boleh mematikan xray.
+if command -v xray >/dev/null 2>&1 && ! xray -test -config /etc/xray/config.json >/dev/null 2>&1; then
+    echo "❌ config.json tidak valid — perubahan dibatalkan."
+    [ -f "$BACKUP_LAST" ] && cp -f "$BACKUP_LAST" /etc/xray/config.json
+    read -n 1 -s -r -p "Press any key to return to menu"
+    m-trojan
+    exit 1
+fi
+
 systemctl restart xray > /dev/null 2>&1
 
 clear

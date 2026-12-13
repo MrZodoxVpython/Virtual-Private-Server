@@ -57,6 +57,11 @@ masaaktif=1
 # Backup dulu: kalau penyisipan di bawah gagal, config asli bisa dipulihkan.
 config_backup || { read -n 1 -s -r -p "Press any key to back on menu"; exit 1; }
 exp=`date -d "$masaaktif days" +"%Y-%m-%d"`
+# Kunci config: cron auto-lock bisa menulis bersamaan.
+. /usr/local/lib/vps-update/xray-lock.sh 2>/dev/null || true
+command -v xray_lock   >/dev/null 2>&1 || xray_lock()   { return 0; }
+command -v xray_unlock >/dev/null 2>&1 || xray_unlock() { return 0; }
+xray_lock 30 || exit 1
 sed -i '/#vless$/a\#& '"$user $exp"'\
 },{"id": "'""$uuid""'","email": "'""$user""'"' /etc/xray/config.json
 sed -i '/#vlessgrpc$/a\#& '"$user $exp"'\
@@ -64,6 +69,7 @@ sed -i '/#vlessgrpc$/a\#& '"$user $exp"'\
 vlesslink1="vless://${uuid}@${domain}:$tls?path=/vless&security=tls&encryption=none&type=ws#${user}"
 vlesslink2="vless://${uuid}@${domain}:$none?path=/vless&encryption=none&type=ws#${user}"
 vlesslink3="vless://${uuid}@${domain}:$tls?mode=gun&security=tls&encryption=none&type=grpc&serviceName=vless-grpc&sni=bug.com#${user}"
+xray_unlock 2>/dev/null || true
 config_validate_restart || { read -n 1 -s -r -p "Press any key to back on menu"; exit 1; }
 clear
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"

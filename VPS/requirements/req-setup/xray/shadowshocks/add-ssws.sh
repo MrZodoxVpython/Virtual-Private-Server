@@ -64,7 +64,7 @@ echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━�
                 read -rp "User: " -e user
                 CLIENT_EXISTS=$(grep -w -- "$user" /etc/xray/config.json | wc -l)
 
-                if [[ ${CLIENT_EXISTS} == '1' ]]; then
+                if [[ ${CLIENT_EXISTS} -gt 0 ]]; then
 clear
             echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
             echo -e "\\E[0;41;36m      Add Shadowsocks Account      \E[0m"
@@ -75,27 +75,57 @@ clear
                         echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
                         read -n 1 -s -r -p "Press any key to back on menu"
 m-ssws
+exit 1
                 fi
         done
 
 cipher="aes-128-gcm"
 uuid=$(cat /proc/sys/kernel/random/uuid)
 read -p "Expired (days): " masaaktif
-exp=`date -d "$masaaktif days" +"%Y-%m-%d"`
+# Validasi: $masaaktif masuk ke `date -d`. Tanpa cek, input kosong/huruf
+# menghasilkan `exp` kosong dan sed menulis akun tanpa tanggal expired.
+if ! [[ "$masaaktif" =~ ^[0-9]+$ ]] || [ "$masaaktif" -lt 1 ]; then
+  echo "Expired harus angka hari >= 1."; exit 1
+fi
+exp=`date -d "$masaaktif days" +"%Y-%m-%d"` || { echo "Tanggal tidak valid"; exit 1; }
+# Helper lock mungkin belum terpasang (instalasi lama, atau
+# ins-xray.sh versi lama). Tanpa fallback ini `xray_lock` menjadi
+# command-not-found dan `|| exit 1` mematikan menu add/del akun.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock >/dev/null 2>&1 || xray_lock() { return 0; }
+command -v xray_unlock >/dev/null 2>&1 || xray_unlock() { return 0; }
+xray_lock 30 || exit 1
+# Backup: kalau penyisipan gagal, config asli bisa dipulihkan.
+BACKUP_LAST="/etc/xray/config.json.bak.$(date +%Y%m%d%H%M%S)"
+cp -a /etc/xray/config.json "$BACKUP_LAST" 2>/dev/null
 sed -i '/#ssws$/a\#$ '"$user $exp"'\
 },{"password": "'""$uuid""'","method": "'""$cipher""'","email": "'""$user""'"' /etc/xray/config.json
 sed -i '/#ssgrpc$/a\#$ '"$user $exp"'\
 },{"password": "'""$uuid""'","method": "'""$cipher""'","email": "'""$user""'"' /etc/xray/config.json
-echo $cipher:$uuid > /tmp/log
-shadowsocks_base64=$(cat /tmp/log)
-echo -n "${shadowsocks_base64}" | base64 > /tmp/log1
-shadowsocks_base64e=$(cat /tmp/log1)
+# Lepas lock sebelum validasi/restart (xray -test + restart butuh waktu).
+xray_unlock 2>/dev/null || true
+# Validasi sebelum restart: sisipan yang merusak JSON tidak boleh mematikan xray.
+if command -v xray >/dev/null 2>&1 && ! xray -test -config /etc/xray/config.json >/dev/null 2>&1; then
+  echo "❌ config.json tidak valid — perubahan dibatalkan."
+  [ -f "$BACKUP_LAST" ] && cp -f "$BACKUP_LAST" /etc/xray/config.json
+  read -n 1 -s -r -p "Press any key to back on menu"
+  m-ssws
+  exit 1
+fi
+# Dulu nilai ini ditulis ke /tmp/log dan /tmp/log1 (nama tetap, world-
+# readable). Dua masalah: (1) user lokal lain bisa membaca password akun,
+# (2) penyerang bisa membuat symlink /tmp/log -> /etc/shadow dan `echo >`
+# menulis sebagai root. Pakai mktemp + trap agar aman dan selalu dibersihkan.
+_ss_tmp="$(mktemp)" || { echo "Gagal membuat file sementara"; exit 1; }
+trap 'rm -f "$_ss_tmp"' EXIT
+printf '%s:%s\n' "$cipher" "$uuid" > "$_ss_tmp"
+shadowsocks_base64e="$(base64 < "$_ss_tmp" | tr -d '\n')"
 shadowsockslink="ss://${shadowsocks_base64e}@isi_bug_disini:$tls?path=ss-ws&security=tls&host=${domain}&type=ws&sni=${domain}#${user}"
 shadowsockslink1="ss://${shadowsocks_base64e}@isi_bug_disini:$ntls?path=ss-ws&security=none&host=${domain}&type=ws#${user}"
 shadowsockslink2="ss://${shadowsocks_base64e}@${domain}:$tls?mode=gun&security=tls&type=grpc&serviceName=ss-grpc&sni=bug.com#${user}"
 systemctl restart xray
-rm -rf /tmp/log
-rm -rf /tmp/log1
 cat > /home/vps/public_html/ss-$user.txt <<-END
 # sadowsok ws
 { 
@@ -311,7 +341,8 @@ cat > /home/vps/public_html/ss-$user.txt <<-END
   "stats": {}
 }
 END
-systemctl restart xray > /dev/null 2>&1
+# Restart sudah dilakukan setelah validasi di atas; config tidak berubah lagi
+# di sini, jadi restart kedua hanya memutus koneksi aktif tanpa manfaat.
 service cron restart > /dev/null 2>&1
 clear
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m" | tee -a /etc/log-create-shadowsocks.log

@@ -60,6 +60,7 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#\\$ " "/etc/xray/config.json")
         echo ""
         read -n 1 -s -r -p "Press any key to back on menu"
         m-ssws
+        exit 1
 	fi
 
 	clear
@@ -73,16 +74,69 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#\\$ " "/etc/xray/config.json")
 	read -rp "Input Username : " user
     if [ -z "$user" ]; then
     m-ssws
+    exit 1
     else
     read -p "Expired (days): " masaaktif
-    exp=$(grep -wE "^#\\$ $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
+    exp=$(grep -wE "^#\\$ $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort -u | head -n1)
+    # Validasi input: dulu `date -d "$exp"` dipanggil tanpa cek, sehingga user
+    # yang tidak ada / tanggal rusak membuat hitungan exp4 kosong dan sed
+    # menulis baris akun tanpa tanggal (akun jadi tidak pernah expired).
+    if [ -z "$exp" ]; then
+        echo -e "${RED}User $user tidak ditemukan.${NC}"
+        read -n 1 -s -r -p "Press any key to back on menu"
+        m-ssws
+        exit 1
+    fi
+    if ! date -d "$exp" >/dev/null 2>&1; then
+        echo -e "${RED}Tanggal kadaluarsa tidak valid: $exp${NC}"
+        read -n 1 -s -r -p "Press any key to back on menu"
+        m-ssws
+        exit 1
+    fi
+    if ! [[ "$masaaktif" =~ ^[0-9]+$ ]] || [[ "$masaaktif" -le 0 ]]; then
+        echo -e "${RED}Masukkan angka hari yang valid (>0).${NC}"
+        read -n 1 -s -r -p "Press any key to back on menu"
+        m-ssws
+        exit 1
+    fi
     now=$(date +%Y-%m-%d)
     d1=$(date -d "$exp" +%s)
     d2=$(date -d "$now" +%s)
     exp2=$(( (d1 - d2) / 86400 ))
     exp3=$(($exp2 + $masaaktif))
-    exp4=`date -d "$exp3 days" +"%Y-%m-%d"`
-    sed -i "/^#\\$ $user/c\\#$ $user $exp4" /etc/xray/config.json
+    exp4=$(date -d "$exp3 days" +"%Y-%m-%d")
+# Helper lock mungkin belum terpasang (instalasi lama, atau
+# ins-xray.sh versi lama). Tanpa fallback ini `xray_lock` menjadi
+# command-not-found dan `|| exit 1` mematikan menu add/del akun.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock   >/dev/null 2>&1 || xray_lock()   { return 0; }
+command -v xray_unlock >/dev/null 2>&1 || xray_unlock() { return 0; }
+xray_lock 30 || exit 1
+
+    # Backup sebelum menulis: dulu renew tidak punya salinan sama sekali.
+    BACKUP_LAST="/etc/xray/config.json.bak.$(date +%Y%m%d%H%M%S)"
+    cp -a /etc/xray/config.json "$BACKUP_LAST" 2>/dev/null
+
+    # `$user` dipakai sebagai pola regex sed. Escape agar nama berisi
+    # karakter khusus (mis. `.` atau `[`) tidak menghapus baris akun lain.
+    _user_re=$(printf '%s' "$user" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+    sed -i "/^#\\\$ ${_user_re}/c\\#$ $user $exp4" /etc/xray/config.json
+
+    # Lepas lock SEBELUM validasi/restart: xray -test membaca config dan
+    # restart butuh waktu; menahan lock selama itu memblokir cron auto-lock.
+    xray_unlock 2>/dev/null || true
+
+    # Validasi SEBELUM restart: hasil sed yang rusak tidak boleh mematikan xray.
+    if command -v xray >/dev/null 2>&1 && ! xray -test -config /etc/xray/config.json >/dev/null 2>&1; then
+        echo -e "${RED}config.json tidak valid — perubahan dibatalkan.${NC}"
+        [ -f "$BACKUP_LAST" ] && cp -f "$BACKUP_LAST" /etc/xray/config.json
+        read -n 1 -s -r -p "Press any key to back on menu"
+        m-ssws
+        exit 1
+    fi
+
     systemctl restart xray > /dev/null 2>&1
     clear
     echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -96,4 +150,5 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^#\\$ " "/etc/xray/config.json")
     echo ""
     read -n 1 -s -r -p "Press any key to back on menu"
     m-ssws
+    exit 0
     fi

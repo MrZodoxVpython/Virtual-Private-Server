@@ -57,6 +57,15 @@ masaaktif=1
 # Backup dulu: kalau penyisipan di bawah gagal, config asli bisa dipulihkan.
 config_backup || { read -n 1 -s -r -p "Press any key to back on menu"; exit 1; }
 exp=`date -d "$masaaktif days" +"%Y-%m-%d"`
+# Helper lock mungkin belum terpasang (instalasi lama, atau
+# ins-xray.sh versi lama). Tanpa fallback ini `xray_lock` menjadi
+# command-not-found dan `|| exit 1` mematikan menu add/del akun.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock   >/dev/null 2>&1 || xray_lock()   { return 0; }
+command -v xray_unlock >/dev/null 2>&1 || xray_unlock() { return 0; }
+xray_lock 30 || exit 1
 sed -i '/#vmess$/a\### '"$user $exp"'\
 },{"id": "'""$uuid""'","alterId": '"0"',"email": "'""$user""'"' /etc/xray/config.json
 exp=`date -d "$masaaktif days" +"%Y-%m-%d"`
@@ -112,6 +121,7 @@ EOF`
 vmesslink1="vmess://$(echo $asu | base64 -w 0)"
 vmesslink2="vmess://$(echo $ask | base64 -w 0)"
 vmesslink3="vmess://$(echo $grpc | base64 -w 0)"
+xray_unlock 2>/dev/null || true
 config_validate_restart || { read -n 1 -s -r -p "Press any key to back on menu"; exit 1; }
 service cron restart > /dev/null 2>&1
 clear

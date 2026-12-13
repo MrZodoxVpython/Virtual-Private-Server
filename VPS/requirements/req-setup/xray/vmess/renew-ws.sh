@@ -68,6 +68,15 @@ else
     new_exp=$(date -d "$today + $masaaktif days" +%Y-%m-%d)
 fi
 
+# Kunci config: cron auto-lock bisa menulis bersamaan. Fallback no-op bila
+# helper belum terpasang (instalasi lama) supaya script tidak mati.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock   >/dev/null 2>&1 || xray_lock()   { return 0; }
+command -v xray_unlock >/dev/null 2>&1 || xray_unlock() { return 0; }
+xray_lock 30 || exit 1
+
 # backup
 BACKUP_LAST="${CONFIG}.bak.$(date +%Y%m%d%H%M%S)"
 cp -a "$CONFIG" "$BACKUP_LAST"
@@ -88,6 +97,10 @@ awk -v u="$user" -v ne="$new_exp" '
 # tidak berubah mengikuti file sementara dari mktemp.
 cat "$tmpfile" > "$CONFIG"
 rm -f "$tmpfile"
+
+# Lepas lock SEBELUM validasi/restart: xray -test membaca config dan restart
+# butuh waktu; menahan lock selama itu memblokir cron auto-lock.
+xray_unlock 2>/dev/null || true
 
 # Validasi SEBELUM restart. Dulu xray langsung di-restart: bila hasil edit
 # merusak JSON, xray gagal start dan SEMUA akun down tanpa pesan jelas.

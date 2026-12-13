@@ -92,14 +92,33 @@ if [[ -z "$exps" ]]; then
     exit 0
 fi
 
+# Helper lock mungkin belum terpasang (instalasi lama, atau
+# ins-xray.sh versi lama). Tanpa fallback ini `xray_lock` menjadi
+# command-not-found dan `|| exit 1` mematikan menu add/del akun.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock          >/dev/null 2>&1 || xray_lock()          { return 0; }
+command -v xray_unlock        >/dev/null 2>&1 || xray_unlock()        { return 0; }
+command -v xray_config_backup >/dev/null 2>&1 || xray_config_backup() { return 0; }
+command -v xray_config_restart >/dev/null 2>&1 || xray_config_restart() { systemctl restart xray >/dev/null 2>&1; return 0; }
+
+xray_lock 30 || exit 1
+xray_config_backup || true
+
 # Hapus semua entri akun berdasarkan tag + tanggal
 while IFS= read -r _exp; do
     [[ -z "$_exp" ]] && continue
     sed -i "/^#\\$ ${user} ${_exp}/,/^},{/d" /etc/xray/config.json
 done <<< "$exps"
+xray_unlock 2>/dev/null || true
 
-# Restart layanan
-systemctl restart xray > /dev/null 2>&1
+# Validasi sebelum restart: pola sed yang salah tidak boleh mematikan xray.
+if ! xray_config_restart; then
+    read -n 1 -s -r -p "Press any key to back on menu"
+    m-ssws
+    exit 1
+fi
 
 # Tampilkan konfirmasi
 clear
