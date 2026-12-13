@@ -12,25 +12,43 @@ apt install -y python3 python3-pip git unzip wget
 # Download xolpanel
 echo "Mengunduh xolpanel.zip..."
 cd /root || exit 1
-wget -q https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xolpanel.zip
-
-# Verifikasi apakah file berhasil diunduh
-if [ ! -f xolpanel.zip ]; then
+# Dulu `wget -q <url>` tanpa -O dan tanpa cek isi:
+#  - kalau sudah ada xolpanel.zip lama, wget menimpanya / memakai nama .1
+#  - respons 404 tetap ditulis sebagai file, lalu `unzip` gagal tanpa sebab jelas
+rm -f /root/xolpanel.zip /root/xolpanel.zip.1
+if ! curl -fsSL --connect-timeout 10 --max-time 120 \
+        -o /root/xolpanel.zip \
+        "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xolpanel.zip"; then
     echo "Gagal mengunduh xolpanel.zip! Periksa koneksi internet atau URL."
+    exit 1
+fi
+
+# Verifikasi apakah file berhasil diunduh dan benar-benar arsip zip
+if [ ! -s /root/xolpanel.zip ]; then
+    echo "Gagal mengunduh xolpanel.zip (file kosong)!"
+    exit 1
+fi
+if ! unzip -tqq /root/xolpanel.zip >/dev/null 2>&1; then
+    echo "xolpanel.zip rusak / bukan arsip zip yang valid."
+    rm -f /root/xolpanel.zip
     exit 1
 fi
 
 # Ekstrak xolpanel
 rm -rf /root/xolpanel
-unzip -o xolpanel.zip > /dev/null 2>&1
+unzip -o /root/xolpanel.zip -d /root > /dev/null 2>&1
 if [ ! -d /root/xolpanel ]; then
     echo "Gagal mengekstrak xolpanel.zip!"
     exit 1
 fi
-rm -f xolpanel.zip
+rm -f /root/xolpanel.zip
 
 # Instalasi requirements Python
-pip3 install -r /root/xolpanel/requirements.txt
+if [ ! -f /root/xolpanel/requirements.txt ]; then
+    echo "requirements.txt tidak ada di dalam xolpanel.zip — instalasi dibatalkan."
+    exit 1
+fi
+pip3 install -r /root/xolpanel/requirements.txt || echo "WARN: sebagian dependensi Python gagal dipasang"
 pip3 install pillow
 
 # Input konfigurasi dari pengguna
@@ -96,7 +114,7 @@ echo "        ✅ CREATED BY BENJAMIN-TOKOMARD-DEV"
 echo "✅ Instalasi selesai, ketik /menu pada bot Telegram Anda"
 echo -e "==============================================="
 
-# Prompt untuk reboot
-read -n 1 -s -r -p "Tekan sembarang tombol untuk Reboot"
+# Prompt untuk reboot (jangan paksa reboot; user mungkin masih butuh sesi ini)
+read -n 1 -s -r -p "Tekan sembarang tombol untuk keluar (reboot manual bila perlu)"
 clear
-reboot
+echo "Instalasi selesai. Jalankan 'reboot' saat siap."

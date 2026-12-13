@@ -77,13 +77,25 @@ fi
 
 # === 2. INSTALASI acme.sh ===
 echo -e "\e[1;32m[ BENJAMIN ] Installing acme.sh for wildcard certificate issuance\e[0m"
-curl https://get.acme.sh | sh
+# Jangan `curl | sh` (RCE tanpa verifikasi). Unduh ke file, cek sintaks, baru jalankan.
+_acme_installer="$(mktemp)"
+if curl -fsSL --connect-timeout 10 --max-time 120 -o "$_acme_installer" https://get.acme.sh \
+   && [ -s "$_acme_installer" ] \
+   && bash -n "$_acme_installer" 2>/dev/null; then
+    sh "$_acme_installer"
+else
+    red "[ BENJAMIN ] Gagal mengunduh/verifikasi installer acme.sh — dilewati."
+    rm -f "$_acme_installer"
+fi
+rm -f "$_acme_installer"
 
 # Tambahkan alias agar bisa dipakai langsung jika terminal baru dibuka
 source ~/.bashrc
 
 # === 3. DAPATKAN SERTIFIKAT ===
-$ACME_DIR/acme.sh --register-account -m mrzodoxvpython@email.com #change to ur own email
+# Email akun ACME bisa diatur lewat ACME_EMAIL; default tetap kompatibel.
+ACME_EMAIL="${ACME_EMAIL:-mrzodoxvpython@email.com}"
+$ACME_DIR/acme.sh --register-account -m "$ACME_EMAIL"
 $ACME_DIR/acme.sh --issue --dns dns_cf -d "*.${DOMAIN}" -d "${DOMAIN}" --force
 if [ $? -ne 0 ]; then
     echo -e "\e[1;31m[ ERROR ] Failed to issue certificate\e[0m"
@@ -668,7 +680,7 @@ touch /var/log/xray-clean.log
 chmod 644 /var/log/xray-clean.log
 chown root:root /var/log/xray-clean.log
 chmod 755 /usr/bin/backup
-apt install rclone
+apt install rclone -y
 
 yellow "[ BENJAMIN ]" tyblue "=== ALL HAS BEEN COMPLETE! ==="
 clear

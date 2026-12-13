@@ -31,6 +31,30 @@ fetch_file() {
     return $rc
 }
 
+# --- init_restart: restart service init.d dengan cek keberadaan ---
+# Dulu: `/etc/init.d/xxx restart >/dev/null 2>&1` lalu SELALU mencetak
+# "[ ok ] Restarting xxx". Bila service tidak terpasang (mis. vnstat,
+# fail2ban, stunnel4 pada image minimal), baris itu gagal tanpa suara
+# tetapi laporan tetap "ok" -> instalasi terlihat sukses padahal tidak.
+init_restart() {
+    local svc="$1"
+    if [ -x "/etc/init.d/$svc" ]; then
+        if "/etc/init.d/$svc" restart >/dev/null 2>&1; then
+            echo -e "[ ${BGreen}ok${NC} ] Restarting $svc"
+        else
+            echo -e "[ \033[33mWARN\033[0m ] $svc gagal restart"
+        fi
+    elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q "^${svc}\.service"; then
+        if systemctl restart "$svc" >/dev/null 2>&1; then
+            echo -e "[ ${BGreen}ok${NC} ] Restarting $svc (systemctl)"
+        else
+            echo -e "[ \033[33mWARN\033[0m ] $svc gagal restart"
+        fi
+    else
+        echo -e "[ \033[33mSKIP\033[0m ] $svc tidak terpasang"
+    fi
+}
+
 domain=$(cat /etc/xray/domain 2>/dev/null || true)
 if [ -z "$domain" ]; then
     echo "ERROR: /etc/xray/domain kosong — jalankan setup domain dulu." >&2
@@ -64,34 +88,38 @@ fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Ser
     echo "ERROR: vpn.sh gagal diunduh — OpenVPN tidak dipasang." >&2
     exit 1
 }
-chmod +x /root/vpn.sh && ( cd /root && ./vpn.sh )
+chmod +x /root/vpn.sh || { echo "ERROR: /root/vpn.sh tidak bisa dieksekusi." >&2; exit 1; }
+
+# Dulu hasil `( cd /root && ./vpn.sh )` TIDAK diperiksa: bila vpn.sh gagal
+# (mis. easy-rsa error, iptables gagal), script tetap lanjut dan mencetak
+# "ALL PROGRESS DONE" — instalasi rusak tapi terlihat sukses.
+if ! ( cd /root && ./vpn.sh ); then
+    echo "ERROR: vpn.sh gagal — instalasi OpenVPN tidak selesai." >&2
+    echo "       Periksa output di atas sebelum menganggap VPS siap." >&2
+    exit 1
+fi
 
 cd
-chown -R www-data:www-data /home/vps/public_html
+chown -R www-data:www-data /home/vps/public_html 2>/dev/null || true
 sleep 0.5
 echo -e "$BGreen[SERVICE]$NC Restart All service SSH & OVPN"
-/etc/init.d/nginx restart >/dev/null 2>&1
+# Label dulu tidak cocok dengan service yang di-restart ("Restarting cron"
+# padahal `ssh`), dan status "ok" dicetak tanpa memeriksa hasil.
+init_restart nginx
 sleep 0.5
-echo -e "[ ${BGreen}ok${NC} ] Restarting nginx"
-/etc/init.d/openvpn restart >/dev/null 2>&1
+init_restart openvpn
 sleep 0.5
-echo -e "[ ${BGreen}ok${NC} ] Restarting cron "
-/etc/init.d/ssh restart >/dev/null 2>&1
+init_restart ssh
 sleep 0.5
-echo -e "[ ${BGreen}ok${NC} ] Restarting ssh "
-/etc/init.d/dropbear restart >/dev/null 2>&1
+init_restart dropbear
 sleep 0.5
-echo -e "[ ${BGreen}ok${NC} ] Restarting dropbear "
-/etc/init.d/fail2ban restart >/dev/null 2>&1
+init_restart fail2ban
 sleep 0.5
-echo -e "[ ${BGreen}ok${NC} ] Restarting fail2ban "
-/etc/init.d/stunnel4 restart >/dev/null 2>&1
+init_restart stunnel4
 sleep 0.5
-echo -e "[ ${BGreen}ok${NC} ] Restarting stunnel4 "
-/etc/init.d/vnstat restart >/dev/null 2>&1
+init_restart vnstat
 sleep 0.5
-echo -e "[ ${BGreen}ok${NC} ] Restarting vnstat "
-/etc/init.d/squid restart >/dev/null 2>&1
+init_restart squid
 echo "=== ALL PROGRESS DONE BY BENJAMIN-DEV ==="
 clear
 echo ""

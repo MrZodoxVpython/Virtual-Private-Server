@@ -6,6 +6,11 @@ MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 echo "Checking VPS"
 clear
                hariini=`date +%d-%m-%Y`
+               # File ini dulu hanya di-APPEND setiap kali menu dijalankan,
+               # tanpa pernah di-reset -> tumbuh tanpa batas dan isinya
+               # duplikat. Reset per run supaya mencerminkan kondisi sekarang.
+               : > /usr/local/bin/alluser
+               : > /usr/local/bin/deleteduser
                echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
                echo -e "\E[44;1;39m              ⇱ AUTO DELETE ⇲               \E[0m"
                echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
@@ -18,6 +23,13 @@ clear
                tuserval=`head -n $i /tmp/expirelist.txt | tail -n 1`
                username=`echo $tuserval | cut -f1 -d:`
                userexp=`echo $tuserval | cut -f2 -d:`
+               # Lewati baris tanpa tanggal expire (kolom ke-8 kosong).
+               # Dulu `$userexp * 86400` dengan kosong -> error aritmetika.
+               [ -z "$userexp" ] && continue
+               # Simpan nama asli SEBELUM dipadding spasi untuk tampilan.
+               # Dulu `userdel $username` memakai nama yang sudah dipadding
+               # ("budi           ") sehingga userdel gagal / salah target.
+               username_raw="$username"
                userexpireinseconds=$(( $userexp * 86400 ))
                tglexp=`date -d @$userexpireinseconds`             
                tgl=`echo $tglexp |awk -F" " '{print $3}'`
@@ -38,7 +50,7 @@ clear
                else
                echo "echo "Expired- Username : $username are expired at: $tgl $bulantahun and removed : $hariini "" >> /usr/local/bin/deleteduser
 	           echo "Username $username that are expired at $tgl $bulantahun removed from the VPS $hariini"
-               userdel $username
+               userdel "$username_raw"
                fi
                done
                echo " "

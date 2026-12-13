@@ -147,6 +147,13 @@ auto_lock_accounts() {
   done
 
   if $locked_any; then
+    # Validasi dulu: bila hasil edit merusak JSON, restart akan mematikan
+    # xray dan SEMUA akun down. Lebih baik berhenti dengan pesan jelas.
+    if command -v xray >/dev/null 2>&1 && ! xray -test -config "$CONFIG_FILE" >/dev/null 2>&1; then
+      echo "❌ config.json tidak valid setelah auto-lock — xray TIDAK di-restart." >&2
+      echo "   Periksa $CONFIG_FILE dan backup di $LOCKED_BACKUP_DIR" >&2
+      return 1
+    fi
     echo "🔄 Restarting Xray service..."
     if ! systemctl restart xray; then
       echo "❌ Gagal restart xray — periksa /etc/xray/config.json" >&2

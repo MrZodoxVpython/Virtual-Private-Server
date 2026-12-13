@@ -27,6 +27,15 @@ if [ "${EUID}" -ne 0 ]; then
     exit 1
 fi
 
+# Cek dependency SEBELUM dipakai (jq dipakai untuk memvalidasi token di bawah).
+for _dep in jq gpg tar rclone; do
+    if ! command -v "$_dep" >/dev/null 2>&1; then
+        echo "❌ '$_dep' belum terpasang. Install dulu:"
+        echo "   apt install -y $_dep"
+        exit 1
+    fi
+done
+
 mkdir -p /etc/xray
 chmod 700 /etc/xray
 
@@ -49,11 +58,7 @@ else
     echo "✅ Token JSON disimpan di $TOKEN_FILE (chmod 600)"
 fi
 
-command -v rclone >/dev/null 2>&1 || {
-    echo "📥 rclone belum ada. Install dari repo distro:"
-    echo "   apt install -y rclone"
-    exit 1
-}
+# (rclone sudah diperiksa bersama dependency lain di atas)
 
 mkdir -p "$(dirname "$RCLONE_CONF")"
 chmod 700 "$(dirname "$RCLONE_CONF")"

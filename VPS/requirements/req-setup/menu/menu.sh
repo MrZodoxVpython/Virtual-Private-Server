@@ -7,9 +7,27 @@
 #==========================
 
 # Ambil IP publik dan cek VPS
-MYIP=$(curl -sS ipv4.icanhazip.com)
+# Fail-closed: kalau semua sumber gagal, MYIP kosong -> JANGAN lanjut.
+# Dulu `grep -w "$MYIP"` dengan MYIP kosong mencocokkan setiap baris "### "
+# di ipmini, sehingga gerbang lisensi terbuka (fail-open).
+_get_myip() {
+    local ip
+    for src in https://ipv4.icanhazip.com https://ifconfig.co https://api.ipify.org; do
+        ip="$(curl -fsSL --connect-timeout 8 --max-time 15 "$src" 2>/dev/null | tr -d '[:space:]')"
+        if printf '%s' "$ip" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+            printf '%s' "$ip"; return 0
+        fi
+    done
+    return 1
+}
+MYIP="$(_get_myip)"
 echo "Checking VPS"
 clear
+if [ -z "$MYIP" ]; then
+    echo -e "\e[1;31mPermission Denied!\e[0m Tidak dapat mendeteksi IP publik VPS ini."
+    echo "Pastikan koneksi internet/DNS berjalan, lalu jalankan menu kembali."
+    exit 1
+fi
 
 # === Daftar IP berlisensi =====================================================
 # Dulu: curl ke GitHub SETIAP kali menu dibuka → repo compromise = kill-switch
@@ -73,8 +91,8 @@ CekUserIp() {
     rm -f /root/tmp
 }
 
-# Ambil nama dari IP
-Name=$(ipmini_get | grep -w "$MYIP" | awk '{print $3}')
+# Ambil nama dari IP (cocokkan kolom ke-2 secara PERSIS, bukan substring)
+Name=$(ipmini_get | awk -v ip="$MYIP" '$2 == ip {print $3; exit}')
 if [ -z "$Name" ]; then
     echo -e "\e[1;31mPermission Denied!\e[0m IP ($MYIP) tidak terdaftar di ipmini."
     exit 1
@@ -97,8 +115,8 @@ CheckExp() {
 
 # Fungsi untuk cek izin akses VPS
 PERMISSION() {
-    IZIN=$(ipmini_get | awk '{print $2}' | grep -w "$MYIP")
-    if [ "$MYIP" = "$IZIN" ]; then
+    IZIN=$(ipmini_get | awk -v ip="$MYIP" '$2 == ip {print $2; exit}')
+    if [ -n "$MYIP" ] && [ "$MYIP" = "$IZIN" ]; then
         CheckExp
     else
         res="Permission Denied!"
@@ -128,7 +146,7 @@ fi
 if [ "$res" = "Expired" ]; then
     Exp="\e[36mExpired\033[0m"
 else
-    Exp=$(ipmini_get | grep -w "$MYIP" | awk '{print $4}')
+    Exp=$(ipmini_get | awk -v ip="$MYIP" '$2 == ip {print $4; exit}')
 fi
 
 # Variabel warna tambahan
@@ -155,15 +173,25 @@ ORANGE='\033[0;33m'
 LIGHT='\033[0;37m'
 
 # Informasi VPS
-domain=$(cat /etc/xray/domain)
+# Guard: file domain bisa belum ada (instalasi belum selesai / cert belum
+# terbit). Dulu `cat` mencetak error ke layar setiap menu dibuka.
+domain="$(cat /etc/xray/domain 2>/dev/null || cat /etc/v2ray/domain 2>/dev/null)"
+[ -z "$domain" ] && domain="(belum diset)"
 
 # Status TLS
-cert_dir=$(find $HOME/.acme.sh -type d -name "*_ecc" | grep "$domain" | head -n1)
-key_file=$(find "$cert_dir" -name "*.key" | head -n1)
+# $HOME bisa kosong (cron/systemd/su tanpa -l) -> `find .acme.sh` mencari di
+# direktori kerja, bukan /root. Pakai path absolut.
+ACME_HOME="${HOME:-/root}/.acme.sh"
+[ -d /root/.acme.sh ] && ACME_HOME="/root/.acme.sh"
+cert_dir=$(find "$ACME_HOME" -type d -name "*_ecc" 2>/dev/null | grep -F "$domain" | head -n1)
+key_file=$(find "$cert_dir" -name "*.key" 2>/dev/null | head -n1)
 
-if [[ -f "$key_file" ]]; then
-    modifyTime=$(stat "$key_file" | awk 'NR==7 {print $2" "$3" "$4" "$5}')
-    modifyTime1=$(date +%s -d "${modifyTime}")
+if [[ -n "$key_file" && -f "$key_file" ]]; then
+    # Dulu `stat file | awk 'NR==7'`: nomor baris keluaran `stat` berbeda
+    # antar versi coreutils/distro, sehingga modifyTime sering kosong dan
+    # `date -d ""` error. Pakai mtime numerik yang stabil.
+    modifyTime1=$(stat -c %Y "$key_file" 2>/dev/null || echo 0)
+    [ "$modifyTime1" -gt 0 ] || modifyTime1=$(date +%s)
     currentTime=$(date +%s)
     stampDiff=$((currentTime - modifyTime1))
     days=$((stampDiff / 86400))
@@ -182,7 +210,12 @@ fi
 uptime="$(uptime -p | cut -d " " -f 2-)"
 
 # Penggunaan jaringan
-iface="eth0"
+# Nama interface TIDAK selalu eth0 (ens3, enp0s3, venet0, eno1). Dulu
+# `vnstat -i eth0` menghasilkan kosong di VPS tersebut -> semua angka trafik
+# di menu hilang. Deteksi interface default dari routing table.
+iface="$(ip -o -4 route show to default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+[ -z "$iface" ] && iface="$(ls /sys/class/net 2>/dev/null | grep -vE '^(lo|tun|tap|docker|veth|br-)' | head -1)"
+[ -z "$iface" ] && iface="eth0"
 dtoday="$(vnstat -i $iface | grep "today" | awk '{print $2" "substr ($3, 1, 1)}')"
 utoday="$(vnstat -i $iface | grep "today" | awk '{print $5" "substr ($6, 1, 1)}')"
 ttoday="$(vnstat -i $iface | grep "today" | awk '{print $8" "substr ($9, 1, 1)}')"
@@ -192,6 +225,12 @@ tyest="$(vnstat -i $iface | grep "yesterday" | awk '{print $8" "substr ($9, 1, 1
 dmon="$(vnstat -i $iface -m | grep "$(date +"%b '%y")" | awk '{print $3" "substr ($4, 1, 1)}')"
 umon="$(vnstat -i $iface -m | grep "$(date +"%b '%y")" | awk '{print $6" "substr ($7, 1, 1)}')"
 tmon="$(vnstat -i $iface -m | grep "$(date +"%b '%y")" | awk '{print $9" "substr ($10, 1, 1)}')"
+# Tanpa vnstat, 9 baris di atas masing-masing mencetak "command not found"
+# ke layar setiap kali menu dibuka. Kosongkan saja.
+if ! command -v vnstat >/dev/null 2>&1; then
+    dtoday=""; utoday=""; ttoday=""; dyest=""; uyest=""; tyest=""
+    dmon=""; umon=""; tmon=""
+fi
 
 # CPU dan Memori
 cname=$(awk -F: '/model name/ {name=$2} END {print name}' /proc/cpuinfo)
@@ -205,8 +244,12 @@ fram=$(free -m | awk 'NR==2 {print $4}')
 DAY=$(date +%A)
 DATE=$(date +%m/%d/%Y)
 DATE2=$(date -R | cut -d " " -f -5)
-IPVPS=$(curl -s ifconfig.me)
-LOC=$(curl -s ifconfig.co/country)
+# Timeout wajib: dua panggilan ini dijalankan SETIAP kali menu dibuka.
+# Tanpa timeout, menu bisa menggantung >30 detik bila salah satu situs lambat.
+IPVPS=$(curl -s --connect-timeout 5 --max-time 8 ifconfig.me 2>/dev/null)
+[ -z "$IPVPS" ] && IPVPS="$MYIP"
+LOC=$(curl -s --connect-timeout 5 --max-time 8 ifconfig.co/country 2>/dev/null)
+[ -z "$LOC" ] && LOC="Unknown"
 
 # Tampilan informasi
 clear
@@ -247,8 +290,19 @@ if [[ -z "$KEY" || -z "$USER" || -z "$EXP" || -z "$PROTOCOL" ]]; then
   exit 1
 fi
 
-# Validasi format tanggal
-if ! date -d "$EXP" &>/dev/null; then
+# Validasi WAJIB: KEY/USER/EXP disisipkan ke config.json lewat `sed`, dan
+# config.json adalah file JSON yang dibaca xray. Satu newline di $USER sudah
+# cukup untuk menyisipkan baris/tag palsu; tanda kutip memutus JSON sehingga
+# xray gagal start dan SEMUA akun mati.
+if ! [[ "$USER" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+  echo "❌ Username hanya boleh huruf/angka/titik/underscore/strip (maks 64)."
+  exit 1
+fi
+if ! [[ "$KEY" =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
+  echo "❌ KEY harus UUID atau string alfanumerik 8-64 karakter."
+  exit 1
+fi
+if ! [[ "$EXP" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! date -d "$EXP" &>/dev/null; then
   echo "❌ Format tanggal salah. Gunakan format YYYY-MM-DD."
   exit 1
 fi
@@ -302,16 +356,19 @@ insert_into_tag() {
   local TAG="$1"
   local LINE_NUM
 
-  # Cari baris pertama yang mengandung "#TAG"
-  LINE_NUM=$(grep -n "#${TAG}" "$CONFIG_FILE" | cut -d: -f1 | head -n1)
+  # Cari baris tag yang PERSIS "#TAG" (hindari #vmess cocok dengan #vmessgrpc)
+  LINE_NUM=$(grep -nx "#${TAG}" "$CONFIG_FILE" | cut -d: -f1 | head -n1)
   if [[ -n "$LINE_NUM" ]]; then
     local INSERT_LINE=$(( LINE_NUM + 1 ))
     local COMMENT_LINE="        ${COMMENT_PREFIX} $USER $EXP"
 
-    # Sisipkan baris komentar
-    sed -i "${INSERT_LINE}i ${COMMENT_LINE}" "$CONFIG_FILE"
-    # Sisipkan JSON_ENTRY tepat di bawah komentar
-    sed -i "$((INSERT_LINE + 1))i ${JSON_ENTRY}" "$CONFIG_FILE"
+    # Dulu `sed -i "${INSERT_LINE}i ${COMMENT_LINE}"`: isi variabel masuk ke
+    # SCRIPT sed, jadi karakter seperti / \ & dan newline mengubah arti
+    # perintah. Sekarang sisipkan lewat awk dengan variabel -v (literal).
+    awk -v ln="$INSERT_LINE" -v c="$COMMENT_LINE" -v j="$JSON_ENTRY" '
+      NR==ln { print c; print j }
+      { print }
+    ' "$CONFIG_FILE" > "${CONFIG_FILE}.tmp" && mv "${CONFIG_FILE}.tmp" "$CONFIG_FILE"
 
     echo "✅ Disisipkan di #${TAG}"
   else
@@ -324,14 +381,24 @@ for TAG in "${TAG_LIST[@]}"; do
   insert_into_tag "$TAG"
 done
 
+# Verifikasi akhir: config.json harus tetap JSON yang valid, kalau tidak
+# xray akan gagal start dan SEMUA akun (bukan hanya yang baru) ikut mati.
+if command -v python3 >/dev/null 2>&1; then
+  if ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONFIG_FILE" 2>/dev/null; then
+    echo "❌ config.json menjadi TIDAK VALID. Mengembalikan backup..."
+    cp "${CONFIG_FILE}.bak" "$CONFIG_FILE"
+    echo "   Perubahan dibatalkan."
+    exit 1
+  fi
+fi
+
 echo "✅ Akun $PROTOCOL berhasil ditambahkan untuk user $USER (expired $EXP)."
+systemctl restart xray 2>/dev/null && echo "✅ xray direstart."
 
 }
 
 
 # Tampilkan menu utama
-#!/bin/bash
-
 clear
 
 # Header ultra epic dengan ASCII art dan warna
@@ -430,11 +497,23 @@ case $benjaminwickman in
 3) clear ; m-vless ;;
 4) clear ; m-trojan ;;
 5) clear ; m-ssws ;;
-6) clear ; /etc/xray/auto-lock.sh ;;  # <-- Tambahan baru untuk account control by MrZodoxVpython X Benjamin.Wickman
+6) clear
+   # File ini dipasang oleh update.sh. Pada instalasi lama/belum update,
+   # file belum ada -> menu hanya mencetak "No such file or directory".
+   if [ -x /etc/xray/auto-lock.sh ]; then
+       /etc/xray/auto-lock.sh
+   elif [ -x /usr/bin/auto-lock ]; then
+       /usr/bin/auto-lock
+   else
+       echo "❌ /etc/xray/auto-lock.sh belum terpasang."
+       echo "   Jalankan menu 11 (Update Script) lebih dulu."
+       read -n 1 -s -r -p "Press any key to back on menu"
+       menu
+   fi ;;  # <-- Tambahan baru untuk account control by MrZodoxVpython X Benjamin.Wickman
 7) clear ; restore_via_key ;;    # <-- Tambahan baru untuk restore via key by BenjaminZodox
 8) clear ; webadmin ;;
 9) clear ; m-system ;;
-10) clear ; reboot ; /sbin/reboot ;;
+10) clear ; /sbin/reboot ;;
 11) clear ; update ;;
 c) clear ; clearcache ;;
 b) clear ; backup ;;

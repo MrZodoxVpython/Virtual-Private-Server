@@ -29,8 +29,17 @@ _get_myip() {
 }
 MYIP="$(_get_myip)"
 echo "Checking VPS"
-IZIN=$( curl ipv4.icanhazip.com | grep $MYIP )
-if [ $MYIP = $MYIP ]; then
+# Fail-closed: IP harus terdaftar di daftar lisensi (ipmini), bukan
+# membandingkan variabel dengan dirinya sendiri (yang selalu true).
+_licensed() {
+    local f
+    for f in /etc/xray/ipmini /etc/xray/ipmini.local; do
+        [ -s "$f" ] || continue
+        awk -v ip="$MYIP" '$1 == "###" && $2 == ip { found = 1 } END { exit !found }' "$f" && return 0
+    done
+    return 1
+}
+if [ -n "$MYIP" ] && _licensed; then
 echo -e "${NC}${GREEN}Permission Accepted...${NC}"
 else
 echo -e "${NC}${RED}Permission Denied!${NC}";
@@ -53,7 +62,7 @@ echo -e "\\E[0;41;36m      Add Shadowsocks Account    \E[0m"
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 
                 read -rp "User: " -e user
-                CLIENT_EXISTS=$(grep -w $user /etc/xray/config.json | wc -l)
+                CLIENT_EXISTS=$(grep -w -- "$user" /etc/xray/config.json | wc -l)
 
                 if [[ ${CLIENT_EXISTS} == '1' ]]; then
 clear

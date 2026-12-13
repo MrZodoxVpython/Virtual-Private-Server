@@ -62,9 +62,24 @@ service sshd restart
 #konfigurasi slowdns
 rm -rf /etc/slowdns
 mkdir -m 755 /etc/slowdns
-wget -q -O /etc/slowdns/slowdns-server "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/slowdns-server"
-wget -q -O /etc/slowdns/slowdns-client "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/slowdns-client"
-chmod +x /etc/slowdns/slowdns-server /etc/slowdns/slowdns-client
+# Unduh ke temp + verifikasi. Dulu `wget -q -O <path>` tanpa cek: 404/koneksi
+# putus menulis file kosong/HTML, lalu `chmod +x` dan `-gen-key` gagal samar.
+_sd_fetch() {
+    local url="$1" dest="$2" tmp
+    tmp="$(mktemp)" || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 60 -o "$tmp" "$url"; then
+        rm -f "$tmp"; return 1
+    fi
+    if [ ! -s "$tmp" ] || head -c 200 "$tmp" | grep -qiE '<!doctype|<html|404: not found'; then
+        rm -f "$tmp"; return 1
+    fi
+    install -m 755 "$tmp" "$dest" || { rm -f "$tmp"; return 1; }
+    rm -f "$tmp"
+}
+_sd_fetch "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/slowdns-server" /etc/slowdns/slowdns-server \
+    || { echo "Gagal mengunduh slowdns-server" >&2; exit 1; }
+_sd_fetch "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/slowdns-client" /etc/slowdns/slowdns-client \
+    || { echo "Gagal mengunduh slowdns-client" >&2; exit 1; }
 
 # Keypair SlowDNS dibuat LOKAL. Dulu server.key/server.pub diambil dari repo
 # (private key publik = siapa pun bisa menyamar sebagai server SlowDNS-mu).
@@ -81,8 +96,10 @@ chmod 644 /etc/slowdns/server.pub
 
 cd
 
-wget -q -O /etc/systemd/system/client-slowdns.service "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client-slowdns.service"
-wget -q -O /etc/systemd/system/server-slowdns.service "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/server-slowdns.service"
+# File .service ditulis ulang lewat heredoc di bawah, jadi unduhan ini tidak
+# diperlukan. Dulu `wget -q -O <path>` tanpa cek bisa menimpa dengan HTML 404
+# sebelum ditimpa lagi — buang saja sumber kebingungannya.
+# (blok heredoc di bawah tetap menjadi sumber kebenaran)
 
 #install client-slowdns.service
 cd

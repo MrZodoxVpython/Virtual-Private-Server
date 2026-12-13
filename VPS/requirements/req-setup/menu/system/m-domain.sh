@@ -21,8 +21,14 @@ echo -e ""
 read -p " Select menu : " opt
 echo -e ""
 case $opt in
-1) clear ; add-host ;;
-2) clear ; certv2ray ;;
+1) clear
+   # Cek dulu: bila update.sh belum memasang helper-nya, jangan lempar
+   # "command not found" mentah ke layar.
+   if command -v add-host >/dev/null 2>&1; then add-host
+   else echo "add-host: command not found (jalankan update script)"; sleep 2; m-domain; fi ;;
+2) clear
+   if command -v certv2ray >/dev/null 2>&1; then certv2ray
+   else echo "certv2ray: command not found (jalankan update script)"; sleep 2; m-domain; fi ;;
 0) clear ; m-system ;;
 x) exit ;;
 *) echo "Benjamin-notif: Menu tidak tersedia!" ; sleep 1 ; m-domain ;;

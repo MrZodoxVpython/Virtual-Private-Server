@@ -35,19 +35,19 @@ fetch_file() {
 
 cd
 
+# Jangan hapus binary sistem sebelum pengganti berhasil diunduh.
+# Dulu `rm -rf /usr/bin/usernew` dst. dijalankan lebih dulu; kalau unduhan
+# gagal, perintah usernew/trial hilang sampai reinstall manual.
 rm -rf slowdns.sh
 rm -rf udp.sh
 rm -rf vpn.sh
 rm -rf openvpn.sh
 rm -rf log-install.txt
-rm -rf /usr/bin/usernew
-rm -rf /usr/bin/trial
-rm -rf /root/domain
 
 echo "\e[1;32m Update Menu.. \e[0m"
 sleep 1
-fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/usernew.sh" /usr/bin/usernew || echo "WARN: usernew gagal diunduh"
-fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/trial.sh" /usr/bin/trial || echo "WARN: trial gagal diunduh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/usernew.sh" /usr/bin/usernew || echo "WARN: usernew gagal diunduh (binary lama dipertahankan)"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/trial.sh" /usr/bin/trial || echo "WARN: trial gagal diunduh (binary lama dipertahankan)"
 
 echo "\e[1;32m Proses Download Script Slowdns.. \e[0m"
 fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/slowdns.sh" /root/slowdns.sh && chmod +x /root/slowdns.sh && ( cd /root && ./slowdns.sh )
@@ -152,12 +152,18 @@ echo enable service udp-custom
 systemctl enable udp-custom &>/dev/null
 
 echo ""
-sleep 0,5
+sleep 0.5
 clear
 cd
 rm -rf udp.sh
 rm -rf slowdns.sh
-echo -e "\e[1;32m benjamin-dev-notification: auto reboot in 5s \e[0m"
-sleep 5
-reboot
+echo -e "\e[1;32m benjamin-dev-notification: reboot diperlukan agar perubahan aktif \e[0m"
+read -rp "Reboot sekarang? [y/N]: " _rb
+if [[ "$_rb" =~ ^[yY]$ ]]; then
+    echo "Rebooting..."
+    sleep 2
+    reboot
+else
+    echo "Reboot dilewati. Jalankan 'reboot' manual saat siap."
+fi
 

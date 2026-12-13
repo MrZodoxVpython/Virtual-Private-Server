@@ -72,8 +72,8 @@ insert_into_tag() {
   local TAG="$1"
   local LINE_NUM
 
-  # Cari baris pertama yang mengandung "#TAG"
-  LINE_NUM=$(grep -n "#${TAG}" "$CONFIG_FILE" | cut -d: -f1 | head -n1)
+  # Cari baris tag yang PERSIS "#TAG" (hindari #vmess cocok dengan #vmessgrpc)
+  LINE_NUM=$(grep -nx "#${TAG}" "$CONFIG_FILE" | cut -d: -f1 | head -n1)
   if [[ -n "$LINE_NUM" ]]; then
     local INSERT_LINE=$(( LINE_NUM + 1 ))
     local COMMENT_LINE="        ${COMMENT_PREFIX} $USER $EXP"

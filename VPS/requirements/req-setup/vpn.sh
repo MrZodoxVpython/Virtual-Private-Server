@@ -27,8 +27,28 @@ _get_myip() {
 }
 MYIP="$(_get_myip)"
 MYIP2="s/xxxxxxxxx/$MYIP/g";
-ANU=$(ip -o $ANU -4 route show to default | awk '{print $5}');
-domain=$(cat /root/domain)
+# Dulu: `ip -o $ANU -4 route ...` — $ANU dipakai SEBELUM diisi (kosong),
+# lalu `awk '{print $5}'` mengandalkan posisi kolom. Format route berbeda
+# antar distro/kernel (mis. tanpa "proto dhcp src"), sehingga $5 bisa bukan
+# nama interface -> iptables MASQUERADE di bawah memakai "-o ''" dan NAT
+# OpenVPN tidak jalan. Cari kolom setelah kata "dev".
+ANU="$(ip -o -4 route show to default 2>/dev/null \
+        | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+if [ -z "$ANU" ]; then
+    ANU="$(ls /sys/class/net 2>/dev/null | grep -vE '^(lo|tun|tap|docker|veth|br-)' | head -1)"
+fi
+if [ -z "$ANU" ]; then
+    echo "ERROR: tidak bisa menentukan interface default — NAT OpenVPN tidak akan dibuat." >&2
+    exit 1
+fi
+echo "Interface default: $ANU"
+
+# /root/domain bisa belum ada bila openvpn.sh dijalankan sebelum setup domain.
+domain="$(cat /root/domain 2>/dev/null || true)"
+if [ -z "$domain" ]; then
+    echo "ERROR: /root/domain kosong — jalankan setup domain dulu." >&2
+    exit 1
+fi
 
 # Install OpenVPN dan Easy-RSA
 apt install openvpn easy-rsa unzip -y

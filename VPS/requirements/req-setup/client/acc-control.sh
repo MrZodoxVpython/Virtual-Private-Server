@@ -108,8 +108,13 @@ function remove_original_date() {
 }
 
 function save_backup_line() {
+  # File ini berisi baris config ASLI termasuk password user dalam plaintext.
+  # Dulu dibuat dengan umask default -> 0644 di /etc/xray (0755), sehingga
+  # user lokal mana pun bisa membaca password semua akun yang di-lock.
   mkdir -p "$LOCKED_BACKUP_DIR" 2>/dev/null || return 1
-  echo "$3" > "$LOCKED_BACKUP_DIR/${1}_${2}.txt" || return 1
+  chmod 700 "$LOCKED_BACKUP_DIR" 2>/dev/null
+  ( umask 077; echo "$3" > "$LOCKED_BACKUP_DIR/${1}_${2}.txt" ) || return 1
+  chmod 600 "$LOCKED_BACKUP_DIR/${1}_${2}.txt" 2>/dev/null
 }
 
 function get_backup_line() {
@@ -383,11 +388,17 @@ auto_lock_accounts() {
           fi
         done
       else
+        # Prefix marker per protokol: vmess "###", vless "#&", ss "#$".
+        # Dulu regex di-hardcode "^###" untuk SEMUA protokol non-trojan,
+        # sehingga auto-lock tidak pernah mengenali akun vless/ss.
+        local _prefix
+        _prefix=$(account_marker_prefix "$proto")
         for i in "${!block_lines[@]}"; do
           line="${block_lines[i]}"
-          if [[ "$line" =~ ^###[[:space:]]+([a-zA-Z0-9_]+)[[:space:]]+([0-9]{4}-[0-9]{2}-[0-9]{2})$ ]]; then
-            username="${BASH_REMATCH[1]}"
-            exp="${BASH_REMATCH[2]}"
+          read -r _p _u _d _rest <<< "$line"
+          if [[ "$_p" == "$_prefix" && "$_u" =~ ^[a-zA-Z0-9_]+$ && "$_d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            username="$_u"
+            exp="$_d"
             exp_ts=$(date -d "$exp" +%s 2>/dev/null)
             if [[ -z "$exp_ts" ]]; then
               echo "⚠ Gagal parsing tanggal untuk user $username di $tag: $exp"

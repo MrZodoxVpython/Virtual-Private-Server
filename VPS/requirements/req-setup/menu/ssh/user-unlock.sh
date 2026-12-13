@@ -3,16 +3,22 @@
 
 red='\e[1;31m'
 green='\e[1;32m'
+blue='\e[1;34m'
 NC='\e[0m'
 clear
 echo " "
 echo " "
 echo " "
 read -p "Input USERNAME to unlock: " username
-egrep "^$username" /etc/passwd >/dev/null
-if [ $? -eq 0 ]; then
+# Dulu `egrep "^$username"`: prefix-match (budi cocok dengan budi2) dan
+# regex dari input user. Juga tanpa guard, "root" bisa dikunci/dibuka.
+if ! [[ "$username" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    echo "Username tidak valid."
+    exit 1
+fi
+if getent passwd "$username" >/dev/null 2>&1 && [ "$username" != "root" ]; then
 # proses mengganti passwordnya
-passwd -u $username
+passwd -u "$username"
 clear
   echo " "
   echo " "

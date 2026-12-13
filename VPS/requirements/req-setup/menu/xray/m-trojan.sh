@@ -32,29 +32,31 @@ show_menu() {
 # main loop
 while true; do
   show_menu
-  read -rp " Select menu : " opt
+  # `set -e` aktif di file ini. Tanpa `|| break`, Ctrl+D (EOF) membuat `read`
+  # gagal -> script langsung mati dan user terlempar keluar dari menu.
+  read -rp " Select menu : " opt || break
   echo ""
 
   case "$opt" in
     1)
       clear
-      if command -v add-tr >/dev/null 2>&1; then add-tr; else printf "add-tr: command not found\n"; sleep 2; fi
+      if command -v add-tr >/dev/null 2>&1; then add-tr || true; else printf "add-tr: command not found\n"; sleep 2; fi
       ;;
     2)
       clear
-      if command -v trialtrojan >/dev/null 2>&1; then trialtrojan; else printf "trialtrojan: command not found\n"; sleep 2; fi
+      if command -v trialtrojan >/dev/null 2>&1; then trialtrojan || true; else printf "trialtrojan: command not found\n"; sleep 2; fi
       ;;
     3)
       clear
-      if command -v renew-tr >/dev/null 2>&1; then renew-tr; else printf "renew-tr: command not found\n"; sleep 2; fi
+      if command -v renew-tr >/dev/null 2>&1; then renew-tr || true; else printf "renew-tr: command not found\n"; sleep 2; fi
       ;;
     4)
       clear
-      if command -v del-tr >/dev/null 2>&1; then del-tr; else printf "del-tr: command not found\n"; sleep 2; fi
+      if command -v del-tr >/dev/null 2>&1; then del-tr || true; else printf "del-tr: command not found\n"; sleep 2; fi
       ;;
     5)
       clear
-      if command -v cek-tr >/dev/null 2>&1; then cek-tr; else printf "cek-tr: command not found\n"; sleep 2; fi
+      if command -v cek-tr >/dev/null 2>&1; then cek-tr || true; else printf "cek-tr: command not found\n"; sleep 2; fi
       ;;
     6)
       clear
@@ -63,12 +65,12 @@ while true; do
       else
         printf "/etc/log-create-trojan.log not found\n"
       fi
-      printf "\nAnda punya waktu 15 detik sebelum menu kembali...\n"
-      sleep 15
+      printf "\n"
+      read -n 1 -s -r -p "Press any key to back on menu" || true
       ;;
     0)
       clear
-      if command -v menu >/dev/null 2>&1; then menu; else printf "menu: command not found\n"; sleep 2; fi
+      if command -v menu >/dev/null 2>&1; then menu || true; else printf "menu: command not found\n"; sleep 2; fi
       ;;
     x|X)
       printf "Bye.\n"

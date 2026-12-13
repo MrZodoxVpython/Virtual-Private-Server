@@ -15,20 +15,39 @@ echo -e "${Yellow}━━━━━━━━━━━━━━━━━━━━�
 
 # Update & install dependencies
 echo -e "${Yellow}[•] Updating packages and installing dependencies...${NC}"
-apt update -y && apt upgrade -y
-apt install -y curl wget unzip tar
-apt update && apt install php7.4-cli -y
+apt update -y
+apt install -y curl wget unzip tar ca-certificates
+# php7.4-cli TIDAK ada di repo Debian/Ubuntu modern (EOL) -> `apt install`
+# gagal dan, karena baris ini dulu dirantai, seluruh langkah berikutnya
+# ikut bergantung pada hasilnya. PHP juga tidak dipakai oleh Xray.
+# Kalau memang perlu PHP, pakai paket generik:
+apt install -y php-cli 2>/dev/null || true
 
 # Buat direktori sementara
 cd /tmp || exit
 
-# Download Xray 1.8.4
-echo -e "${Yellow}[•] Downloading Xray v1.8.4...${NC}"
-wget -q --show-progress https://github.com/XTLS/Xray-core/releases/download/v1.8.4/Xray-linux-64.zip
+# Download Xray 1.8.4 — unduh ke temp, verifikasi, baru pasang.
+# Dulu `wget -q <url>` tanpa cek: 404/koneksi putus -> zip rusak/kosong,
+# `unzip` gagal, lalu `install -m 755 xray` memasang file yang tidak ada.
+XRAY_ZIP="Xray-linux-64.zip"
+rm -f "$XRAY_ZIP"
+if ! curl -fsSL --connect-timeout 10 --max-time 120 -o "$XRAY_ZIP" \
+      "https://github.com/XTLS/Xray-core/releases/download/v1.8.4/Xray-linux-64.zip"; then
+    echo -e "${Red}[✗] Gagal mengunduh Xray. Periksa koneksi/DNS.${NC}" >&2
+    exit 1
+fi
+if [ ! -s "$XRAY_ZIP" ] || ! unzip -tqq "$XRAY_ZIP" >/dev/null 2>&1; then
+    echo -e "${Red}[✗] Arsip Xray tidak valid (bukan zip). Dibatalkan.${NC}" >&2
+    rm -f "$XRAY_ZIP"
+    exit 1
+fi
 
 # Ekstrak dan install
 echo -e "${Yellow}[•] Extracting Xray files...${NC}"
-unzip -o Xray-linux-64.zip >/dev/null 2>&1
+unzip -o "$XRAY_ZIP" >/dev/null 2>&1 || { echo -e "${Red}[✗] Ekstraksi gagal.${NC}" >&2; exit 1; }
+for f in xray geoip.dat geosite.dat; do
+    [ -f "$f" ] || { echo -e "${Red}[✗] File '$f' tidak ada di arsip.${NC}" >&2; exit 1; }
+done
 install -m 755 xray /usr/local/bin/xray
 mkdir -p /usr/local/share/xray
 install -m 644 geoip.dat /usr/local/share/xray/geoip.dat

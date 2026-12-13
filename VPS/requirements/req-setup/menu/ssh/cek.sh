@@ -14,6 +14,11 @@ fi
 if [ -e "/var/log/secure" ]; then
         LOG="/var/log/secure";
 fi
+# Fail-closed: tanpa LOG, `cat $LOG` membaca stdin dan skrip menggantung.
+if [ -z "$LOG" ] || [ ! -r "$LOG" ]; then
+        echo "Log autentikasi tidak ditemukan (/var/log/auth.log atau /var/log/secure)."
+        exit 1
+fi
                
 data=( `ps aux | grep -i dropbear | awk '{print $2}'`);
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -21,14 +26,14 @@ echo -e "\E[0;41;36m         Dropbear User Login       \E[0m"
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 echo "ID  |  Username  |  IP Address";
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-cat $LOG | grep -i dropbear | grep -i "Password auth succeeded" > /tmp/login-db.txt;
+cat "$LOG" | grep -i dropbear | grep -i "Password auth succeeded" > /tmp/login-db.txt;
 for PID in "${data[@]}"
 do
         cat /tmp/login-db.txt | grep "dropbear\[$PID\]" > /tmp/login-db-pid.txt;
         NUM=`cat /tmp/login-db-pid.txt | wc -l`;
         USER=`cat /tmp/login-db-pid.txt | awk '{print $10}'`;
         IP=`cat /tmp/login-db-pid.txt | awk '{print $12}'`;
-        if [ $NUM -eq 1 ]; then
+        if [ "${NUM:-0}" -eq 1 ]; then
                 echo "$PID - $USER - $IP";
         fi
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
@@ -40,7 +45,7 @@ echo -e "\E[0;41;36m          OpenSSH User Login       \E[0m"
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
 echo "ID  |  Username  |  IP Address";
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-cat $LOG | grep -i sshd | grep -i "Accepted password for" > /tmp/login-db.txt
+cat "$LOG" | grep -i sshd | grep -i "Accepted password for" > /tmp/login-db.txt
 data=( `ps aux | grep "\[priv\]" | sort -k 72 | awk '{print $2}'`);
 #benjaminwickman
 for PID in "${data[@]}"
@@ -49,7 +54,7 @@ do
         NUM=`cat /tmp/login-db-pid.txt | wc -l`;
         USER=`cat /tmp/login-db-pid.txt | awk '{print $9}'`;
         IP=`cat /tmp/login-db-pid.txt | awk '{print $11}'`;
-        if [ $NUM -eq 1 ]; then
+        if [ "${NUM:-0}" -eq 1 ]; then
                 echo "$PID - $USER - $IP";
         fi
 echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"

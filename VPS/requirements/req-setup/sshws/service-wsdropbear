@@ -9,7 +9,9 @@ User=root
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
-ExecStart=/usr/bin/python -O /usr/local/bin/ws-dropbear 2095
+# /usr/bin/python tidak ada di Debian 12/Ubuntu 24 (hanya python3).
+# Tanpa python2 terpasang, service gagal start: "Failed to locate executable".
+ExecStart=/usr/bin/python3 -O /usr/local/bin/ws-dropbear 2095
 Restart=on-failure
 
 [Install]

@@ -27,7 +27,17 @@ case $opt in
 2) clear ; trialssws ;;
 3) clear ; renew-ssws ;;
 4) clear ; del-ssws ;;
-5) clear ; cat /etc/log-create-shadowsocks.log ; exit ;;
+5) clear
+   # Dulu `cat /etc/log-create-shadowsocks.log ; exit`: bila log belum ada,
+   # `cat` error lalu menu langsung tertutup.
+   if [ -s /etc/log-create-shadowsocks.log ]; then
+       cat /etc/log-create-shadowsocks.log
+   else
+       echo "Belum ada akun Shadowsocks yang dibuat (log kosong)."
+   fi
+   echo ""
+   read -n 1 -s -r -p "Press any key to back on menu"
+   m-ssws ;;
 0) clear ; menu ;;
 x) exit ;;
 *) echo "Input tidak tersedia!" ; sleep 1 ; m-ssws ;;

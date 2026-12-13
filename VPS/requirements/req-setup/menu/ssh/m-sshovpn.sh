@@ -43,7 +43,18 @@ case $opt in
 8) clear ; autokill ; exit ;;
 9) clear ; ceklim ; exit ;;
 10) clear ; cat /etc/log-create-ssh.log ; exit ;;
-11) clear ; nano /etc/issue.net ; exit ;;
+11) clear
+    # `nano` tidak selalu terpasang (mis. VPS minimal / image Debian slim).
+    # Dulu opsi ini langsung "command not found" lalu menu tertutup.
+    if command -v nano >/dev/null 2>&1; then
+        nano /etc/issue.net
+    elif command -v vi >/dev/null 2>&1; then
+        vi /etc/issue.net
+    else
+        echo "nano/vi tidak tersedia. Pasang dengan: apt install -y nano"
+        read -n 1 -s -r -p "Press any key to back on menu"
+    fi
+    exit ;;
 12) clear ; user-lock ; exit ;;
 13) clear ; user-unlock ; exit ;;
 0) clear ; menu ; exit ;;

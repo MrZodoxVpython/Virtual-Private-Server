@@ -3,8 +3,16 @@
 
 # --- Initial Cleanup & Preparation ---
 cd ~
-rm -rf install-setup.sh
 clear
+
+# Root check HARUS sebelum apa pun yang merusak (dulu `rm -rf install-setup.sh`
+# dijalankan lebih dulu; kalau bukan root, installer hilang tanpa hasil).
+if [ "${EUID}" -ne 0 ]; then
+  echo -e "\e[1;31mRun this script as root!\e[0m"
+  sleep 5
+  exit 1
+fi
+rm -rf install-setup.sh
 
 # --- Define Colors ---
 red='\e[1;31m'
@@ -51,15 +59,10 @@ fetch_file() {
 
 cd /root
 
-# --- Root Permission Check ---
-if [ "${EUID}" -ne 0 ]; then
-  red "Run this script as root bitch!"
-  sleep 5
-  exit 1
-fi
-
 # --- Virtualization Check ---
-if [ "$(systemd-detect-virt)" == "openvz" ]; then
+# systemd-detect-virt tidak selalu ada (container minimal) -> jangan error.
+_virt="$(systemd-detect-virt 2>/dev/null || echo none)"
+if [ "$_virt" == "openvz" ]; then
   yellow "OpenVZ is not supported on your dumb server!"
   red "This is for VPS with KVM and VMWare virtualization ONLY!"
   sleep 5
@@ -126,7 +129,8 @@ sysctl -w net.ipv6.conf.default.disable_ipv6=1 >/dev/null 2>&1
 
 # --- Install Dependencies ---
 echo -e "[ ${BGreen}INFO${NC} ] Preparing the install file"
-apt install git curl python -y >/dev/null 2>&1
+# 'python' tidak ada di Debian/Ubuntu modern; pakai python3 (fallback python).
+apt install git curl python3 -y >/dev/null 2>&1 || apt install git curl python -y >/dev/null 2>&1
 echo -e "[ ${BGreen}INFO${NC} ] Installation file is ready"
 sleep 0.5
 echo -e "$BGreen Permission Accepted!$NC"
@@ -272,7 +276,12 @@ chmod 644 /root/.profile
 
 # --- Clean Logs ---
 green "[ BENJAMIN ] === CLEARING LOGS ==="
-rm -f /root/log-install.txt /etc/afak.conf
+# BUG LAMA: /root/log-install.txt ikut dihapus di sini, padahal file itu
+# sumber data port untuk menu/ssh/usernew.sh & menu/ssh/trial.sh (baris
+# "SSH WS" / "SSH SSL WS"). Karena openvpn.sh — satu-satunya penulis blok
+# port — tidak dipanggil install-setup.sh, file ini hanya diisi oleh
+# insshws.sh. Menghapusnya di sini membuat semua port di output akun kosong.
+rm -f /etc/afak.conf
 for log in ssh vmess vless trojan shadowsocks; do
   touch "/etc/log-create-${log}.log"
   echo "Log ${log^} Account " > "/etc/log-create-${log}.log"

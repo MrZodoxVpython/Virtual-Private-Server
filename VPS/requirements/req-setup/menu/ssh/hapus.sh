@@ -11,9 +11,19 @@ echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━�
 echo ""
 read -p "Username SSH to Delete : " Pengguna
 
-if getent passwd $Pengguna > /dev/null 2>&1; then
-        userdel $Pengguna > /dev/null 2>&1
-        echo -e "User $Pengguna was removed."
+# Guard: dulu input ini langsung masuk `userdel`. Mengetik "root" (atau user
+# sistem lain seperti www-data, daemon) akan MENGHAPUS akun tersebut dari VPS.
+# Hanya boleh menghapus akun VPN, yaitu UID >= 1000 dan bukan root.
+if ! [[ "$Pengguna" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+        echo -e "Failure: nama user tidak valid."
+elif getent passwd "$Pengguna" > /dev/null 2>&1; then
+        uid="$(id -u "$Pengguna" 2>/dev/null)"
+        if [ "$Pengguna" = "root" ] || [ "${uid:-0}" -lt 1000 ]; then
+                echo -e "Failure: $Pengguna adalah akun sistem/root — tidak dihapus."
+        else
+                userdel "$Pengguna" > /dev/null 2>&1
+                echo -e "User $Pengguna was removed."
+        fi
 else
         echo -e "Failure: User $Pengguna Not Exist."
 fi

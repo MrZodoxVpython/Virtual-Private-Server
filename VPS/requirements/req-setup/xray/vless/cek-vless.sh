@@ -37,9 +37,16 @@ if [ ! -s "$IPMINI_CACHE" ] || [ $(( $(date +%s) - $(stat -c %Y "$IPMINI_CACHE" 
     fi
     rm -f "${IPMINI_CACHE}.tmp"
 fi
-IZIN=$(grep -w "$MYIP" "$IPMINI_CACHE" 2>/dev/null)
+# Fail-closed: `grep -w ""` mencocokkan SEMUA baris, jadi MYIP kosong
+# (jaringan/DNS gagal) membuat gerbang lisensi TERBUKA. Tolak lebih dulu,
+# lalu cocokkan kolom ke-2 secara persis (bukan substring).
+if [ -z "$MYIP" ]; then
+    echo -e "${RED}Permission Denied!${NC} IP publik tidak terdeteksi."
+    exit 0
+fi
+IZIN=$(awk -v ip="$MYIP" '$2 == ip {print; exit}' "$IPMINI_CACHE" 2>/dev/null)
 if [ -s /etc/xray/ipmini.local ]; then
-    IZIN="${IZIN}$(grep -w "$MYIP" /etc/xray/ipmini.local 2>/dev/null)"
+    IZIN="${IZIN}$(awk -v ip="$MYIP" '$2 == ip {print; exit}' /etc/xray/ipmini.local 2>/dev/null)"
 fi
 if [[ -z "$IZIN" ]]; then
     echo -e "${RED}Permission Denied!${NC}"

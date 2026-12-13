@@ -234,16 +234,22 @@ service nginx restart
 cd
 mkdir /home/vps
 mkdir /home/vps/public_html
-wget -O /home/vps/public_html/index.html "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/index"
-wget -O /home/vps/public_html/.htaccess "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/.htaccess"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/index" "/home/vps/public_html/index.html" || red "[ BENJAMIN ] GAGAL: /home/vps/public_html/index.html"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/.htaccess" "/home/vps/public_html/.htaccess" || red "[ BENJAMIN ] GAGAL: /home/vps/public_html/.htaccess"
 mkdir /home/vps/public_html/ss-ws
 mkdir /home/vps/public_html/clash-ws
 
 # install badvpn
 green "[ BENJAMIN ] === INSTALLING BADVPN ==="
 cd
-wget -O /usr/bin/badvpn-udpgw "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/newudpgw"
-chmod +x /usr/bin/badvpn-udpgw
+# Binary harus executable dan bukan HTML 404. Dulu `wget -O` tanpa cek membuat
+# /usr/bin/badvpn-udpgw berisi halaman error, lalu `screen` gagal diam-diam.
+if fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/newudpgw" "/usr/bin/badvpn-udpgw"; then
+    chmod +x /usr/bin/badvpn-udpgw
+else
+    red "[ BENJAMIN ] GAGAL mengunduh badvpn-udpgw — port 7100-7900 tidak akan aktif."
+    rm -f /usr/bin/badvpn-udpgw
+fi
 sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7100 --max-clients 500' /etc/rc.local
 sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 500' /etc/rc.local
 sed -i '$ i\screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 500' /etc/rc.local
@@ -396,47 +402,47 @@ cd /usr/bin
 green "[ BENJAMIN ] === INITIALIZING THE INSTALLATION OF ALL MENUS ==="
 
 # menu
-wget -O menu "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/menu.sh"
-wget -O m-vmess "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-vmess.sh"
-wget -O m-vless "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-vless.sh"
-wget -O running "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/service/check-service/running.sh"
-wget -O clearcache "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/service/clear-cache/clearcache.sh"
-wget -O m-ssws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-ssws.sh"
-wget -O m-trojan "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-trojan.sh"
-wget -O backup "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/backup.sh"
-wget -O restore "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/restore.sh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/menu.sh" "menu" || red "[ BENJAMIN ] GAGAL: menu"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-vmess.sh" "m-vmess" || red "[ BENJAMIN ] GAGAL: m-vmess"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-vless.sh" "m-vless" || red "[ BENJAMIN ] GAGAL: m-vless"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/service/check-service/running.sh" "running" || red "[ BENJAMIN ] GAGAL: running"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/service/clear-cache/clearcache.sh" "clearcache" || red "[ BENJAMIN ] GAGAL: clearcache"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-ssws.sh" "m-ssws" || red "[ BENJAMIN ] GAGAL: m-ssws"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/xray/m-trojan.sh" "m-trojan" || red "[ BENJAMIN ] GAGAL: m-trojan"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/backup.sh" "backup" || red "[ BENJAMIN ] GAGAL: backup"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/restore.sh" "restore" || red "[ BENJAMIN ] GAGAL: restore"
 
 # menu ssh ovpn
-wget -O m-sshovpn "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/m-sshovpn.sh"
-wget -O usernew "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/usernew.sh"
-wget -O trial "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/trial.sh"
-wget -O renew "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/renew.sh"
-wget -O hapus "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/hapus.sh"
-wget -O cek "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/cek.sh"
-wget -O member "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/member.sh"
-wget -O delete "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/delete.sh"
-wget -O autokill "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/autokill.sh"
-wget -O ceklim "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/ceklim.sh"
-wget -O tendang "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/tendang.sh"
-wget -O user-lock "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/user-lock.sh"
-wget -O user-unlock "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/user-unlock.sh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/m-sshovpn.sh" "m-sshovpn" || red "[ BENJAMIN ] GAGAL: m-sshovpn"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/usernew.sh" "usernew" || red "[ BENJAMIN ] GAGAL: usernew"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/trial.sh" "trial" || red "[ BENJAMIN ] GAGAL: trial"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/renew.sh" "renew" || red "[ BENJAMIN ] GAGAL: renew"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/hapus.sh" "hapus" || red "[ BENJAMIN ] GAGAL: hapus"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/cek.sh" "cek" || red "[ BENJAMIN ] GAGAL: cek"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/member.sh" "member" || red "[ BENJAMIN ] GAGAL: member"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/delete.sh" "delete" || red "[ BENJAMIN ] GAGAL: delete"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/autokill.sh" "autokill" || red "[ BENJAMIN ] GAGAL: autokill"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/ceklim.sh" "ceklim" || red "[ BENJAMIN ] GAGAL: ceklim"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/tendang.sh" "tendang" || red "[ BENJAMIN ] GAGAL: tendang"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/user-lock.sh" "user-lock" || red "[ BENJAMIN ] GAGAL: user-lock"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/user-unlock.sh" "user-unlock" || red "[ BENJAMIN ] GAGAL: user-unlock"
 
 # menu system
-wget -O m-system "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-system.sh"
-wget -O m-domain "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-domain.sh"
-wget -O add-host "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/add-host.sh"
-wget -O certv2ray "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/certv2ray.sh"
-wget -O speedtest "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/speedtest-bin"
-wget -O auto-reboot "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/auto-reboot.sh"
-wget -O restart "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/restart.sh"
-wget -O bw "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/bw.sh"
-wget -O m-tcp "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/tcp.sh"
-wget -O xp "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/xpnotnormal.sh"
-wget -O sshws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/sshws.sh"
-wget -O m-dns "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-dns.sh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-system.sh" "m-system" || red "[ BENJAMIN ] GAGAL: m-system"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-domain.sh" "m-domain" || red "[ BENJAMIN ] GAGAL: m-domain"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/add-host.sh" "add-host" || red "[ BENJAMIN ] GAGAL: add-host"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/certv2ray.sh" "certv2ray" || red "[ BENJAMIN ] GAGAL: certv2ray"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/speedtest-bin" "speedtest" || red "[ BENJAMIN ] GAGAL: speedtest"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/auto-reboot.sh" "auto-reboot" || red "[ BENJAMIN ] GAGAL: auto-reboot"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/restart.sh" "restart" || red "[ BENJAMIN ] GAGAL: restart"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/bw.sh" "bw" || red "[ BENJAMIN ] GAGAL: bw"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/tcp.sh" "m-tcp" || red "[ BENJAMIN ] GAGAL: m-tcp"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/xpnotnormal.sh" "xp" || red "[ BENJAMIN ] GAGAL: xp"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/sshws.sh" "sshws" || red "[ BENJAMIN ] GAGAL: sshws"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-dns.sh" "m-dns" || red "[ BENJAMIN ] GAGAL: m-dns"
 
 # menu menu
-wget -O webadmin "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/webadmin.sh"
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/webadmin.sh" "webadmin" || red "[ BENJAMIN ] GAGAL: webadmin"
 
 chmod +x webadmin
 chmod +x menu

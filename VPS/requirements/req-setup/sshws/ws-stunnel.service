@@ -10,7 +10,9 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 Restart=on-failure
-ExecStart=/usr/bin/python -O /usr/local/bin/ws-stunnel
+# /usr/bin/python tidak ada di Debian 12/Ubuntu 24 (hanya python3).
+# Port 700 harus eksplisit: stunnel [ws-stunnel] connect = 700.
+ExecStart=/usr/bin/python3 -O /usr/local/bin/ws-stunnel 700
 
 [Install]
 WantedBy=multi-user.target

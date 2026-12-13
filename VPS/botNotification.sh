@@ -32,11 +32,7 @@ send_notification() {
         -d parse_mode="HTML" >/dev/null
 }
 
-# Instalasi paket-paket yang diperlukan
-apt-get update
-apt-get install -y package1 package2 package3
-
-# Mengirim notifikasi ke Telegram saat instalasi selesai
-send_notification "Instalasi bash full selesai."
-
-# Jalankan perintah-perintah lain yang diperlukan setelah instalasi
+# Catatan: file ini adalah LIBRARY, bukan installer.
+# Dulu berisi `apt-get install -y package1 package2 package3` (literal, pasti
+# gagal) dan langsung mengirim notifikasi hanya dengan `source`.
+# Pakai dengan:  source /usr/bin/botNotification.sh && send_notification "pesan"

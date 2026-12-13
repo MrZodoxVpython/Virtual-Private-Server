@@ -24,13 +24,25 @@ echo -e ""
 read -p " Select menu :  "  opt
 echo -e ""
 case $opt in
-1) clear ; add-vless ; exit ;;
-2) clear ; trialvless ; exit ;;
-3) clear ; renew-vless ; exit ;;
-4) clear ; del-vless ; exit ;;
-5) clear ; cek-vless ; exit ;;
-6) clear ; cat /etc/log-create-vless.log ; exit ;;
-0) clear ; menu ; exit ;;
+# Dulu setiap opsi diakhiri `; exit` — subcommand sudah kembali ke menu
+# sendiri, jadi `exit` hanya membuat menu tertutup setelah satu aksi.
+1) clear ; add-vless ;;
+2) clear ; trialvless ;;
+3) clear ; renew-vless ;;
+4) clear ; del-vless ;;
+5) clear ; cek-vless ;;
+6) clear
+   # Log baru ada setelah ada akun yang dibuat. Tanpa cek, `cat` mencetak
+   # "No such file or directory" lalu menu langsung tertutup.
+   if [ -s /etc/log-create-vless.log ]; then
+       cat /etc/log-create-vless.log
+   else
+       echo "Belum ada akun vless yang dibuat (log kosong)."
+   fi
+   echo ""
+   read -n 1 -s -r -p "Press any key to back on menu"
+   m-vless ;;
+0) clear ; menu ;;
 x) exit ;;
-*) echo "Input tidak tersedia! " ; sleep 1 ; m-sshovpn ;;
+*) echo "Input tidak tersedia! " ; sleep 1 ; m-vless ;;
 esac

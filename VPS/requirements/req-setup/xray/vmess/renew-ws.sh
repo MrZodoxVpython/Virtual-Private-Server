@@ -19,12 +19,21 @@ if [[ "$NUMBER_OF_CLIENTS" -eq 0 ]]; then
     exit 0
 fi
 
-grep -E "^### " "$CONFIG" | awk '{print $2, $3}' | sort -u | column -t
+# `column` tidak selalu terpasang (image minimal). Dengan `set -o pipefail`
+# pipeline ini dulu mengembalikan 127 sehingga SELURUH script renew mati
+# diam-diam sebelum user sempat memilih akun.
+if command -v column >/dev/null 2>&1; then
+    grep -E "^### " "$CONFIG" | awk '{print $2, $3}' | sort -u | column -t
+else
+    grep -E "^### " "$CONFIG" | awk '{print $2, $3}' | sort -u | awk '{printf "%-24s %s\n", $1, $2}'
+fi
 echo
 echo -e "\033[31mTap Enter to go back\033[0m"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-read -rp "Input Username : " user
+# `|| user=""`: pada Ctrl+D `read` mengembalikan non-zero dan `set -e`
+# mematikan script tanpa pesan apa pun.
+read -rp "Input Username : " user || user=""
 if [[ -z "$user" ]]; then
     m-vmess
     exit 0
@@ -46,7 +55,7 @@ if ! date -d "$current_exp" >/dev/null 2>&1; then
     exit 1
 fi
 
-read -rp "Expired (days): " masaaktif
+read -rp "Expired (days): " masaaktif || masaaktif=""
 if ! [[ "$masaaktif" =~ ^[0-9]+$ ]] || [[ "$masaaktif" -le 0 ]]; then
     echo "Masukkan angka hari yang valid (>0)."
     exit 1
@@ -60,7 +69,8 @@ else
 fi
 
 # backup
-cp -a "$CONFIG" "${CONFIG}.bak.$(date +%Y%m%d%H%M%S)"
+BACKUP_LAST="${CONFIG}.bak.$(date +%Y%m%d%H%M%S)"
+cp -a "$CONFIG" "$BACKUP_LAST"
 
 # ganti semua baris user
 tmpfile=$(mktemp)
@@ -74,7 +84,20 @@ awk -v u="$user" -v ne="$new_exp" '
   }
 ' "$CONFIG" > "$tmpfile"
 
-mv "$tmpfile" "$CONFIG"
+# Tulis ke file asli (bukan `mv`) supaya inode & permission config.json
+# tidak berubah mengikuti file sementara dari mktemp.
+cat "$tmpfile" > "$CONFIG"
+rm -f "$tmpfile"
+
+# Validasi SEBELUM restart. Dulu xray langsung di-restart: bila hasil edit
+# merusak JSON, xray gagal start dan SEMUA akun down tanpa pesan jelas.
+if command -v xray >/dev/null 2>&1 && ! xray -test -config "$CONFIG" >/dev/null 2>&1; then
+    echo "❌ config.json tidak valid — perubahan dibatalkan."
+    [ -n "${BACKUP_LAST:-}" ] && [ -f "$BACKUP_LAST" ] && cp -f "$BACKUP_LAST" "$CONFIG"
+    read -n1 -s -r -p "Press any key to back to menu"
+    m-vmess
+    exit 1
+fi
 
 systemctl restart "$SERVICE_NAME" >/dev/null 2>&1 || true
 

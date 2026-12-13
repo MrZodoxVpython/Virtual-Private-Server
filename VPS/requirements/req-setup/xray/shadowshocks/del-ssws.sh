@@ -26,8 +26,17 @@ _get_myip() {
     printf '%s' "$ip"
 }
 MYIP="$(_get_myip)"
-IZIN=$(curl -s ipv4.icanhazip.com | grep "$MYIP")
-if [[ "$MYIP" == "$MYIP" ]]; then
+# Fail-closed: IP harus terdaftar di daftar lisensi (ipmini), bukan
+# membandingkan variabel dengan dirinya sendiri (yang selalu true).
+_licensed() {
+    local f
+    for f in /etc/xray/ipmini /etc/xray/ipmini.local; do
+        [ -s "$f" ] || continue
+        awk -v ip="$MYIP" '$1 == "###" && $2 == ip { found = 1 } END { exit !found }' "$f" && return 0
+    done
+    return 1
+}
+if [ -n "$MYIP" ] && _licensed; then
     echo -e "${NC}${GREEN}Permission Accepted...${NC}"
 else
     echo -e "${NC}${RED}Permission Denied!${NC}"
@@ -65,16 +74,18 @@ echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━�
 
 # Input username
 read -rp "Input Username : " user
-if [[ -z $user ]]; then
+if [[ -z "$user" ]]; then
     m-ssws
     exit 0
 fi
 
-# Ambil tanggal expired yang sesuai
-exp=$(grep -E "^#\\$ ${user} [0-9]{4}-[0-9]{2}-[0-9]{2}$" /etc/xray/config.json | awk '{print $3}' | head -n1)
+# Ambil SEMUA tanggal expired (ws & grpc bisa beda tanggal).
+# Dulu hanya `head -n1`, sehingga blok dengan tanggal lain tidak terhapus
+# dan akun tetap aktif walau sudah "dihapus".
+exps=$(grep -E "^#\\$ ${user} [0-9]{4}-[0-9]{2}-[0-9]{2}$" /etc/xray/config.json | awk '{print $3}' | sort -u)
 
 # Validasi jika tidak ditemukan
-if [[ -z "$exp" ]]; then
+if [[ -z "$exps" ]]; then
     echo -e "${RED}User not found!${NC}"
     read -n 1 -s -r -p "Press any key to back on menu"
     m-ssws
@@ -82,7 +93,10 @@ if [[ -z "$exp" ]]; then
 fi
 
 # Hapus semua entri akun berdasarkan tag + tanggal
-sed -i "/^#\\$ ${user} ${exp}/,/^},{/d" /etc/xray/config.json
+while IFS= read -r _exp; do
+    [[ -z "$_exp" ]] && continue
+    sed -i "/^#\\$ ${user} ${_exp}/,/^},{/d" /etc/xray/config.json
+done <<< "$exps"
 
 # Restart layanan
 systemctl restart xray > /dev/null 2>&1

@@ -1,27 +1,47 @@
-#!/bin/bash
-#tokomard
-#benjaminwickman-dev
+#!/usr/bin/python3
+# =============================================================================
+# ws-stunnel — WebSocket proxy untuk stunnel (SSH over TLS)
+#
+# DITULIS ULANG KE PYTHON 3. Versi lama TIDAK BISA JALAN sama sekali:
+#   - shebang `#!/bin/bash` padahal isinya kode Python -> bash mencoba
+#     mengeksekusinya dan langsung gagal ("LISTENING_ADDR: command not found",
+#     "syntax error near unexpected token `('").
+#   - `print log`            -> SyntaxError di Python 3
+#   - `import thread`        -> modul Python 2 saja (dan tidak dipakai)
+#   - campuran TAB dan spasi -> IndentationError
+#   - `self.client.send('...')` mengirim str, Python 3 butuh bytes
+#   - `self.method` tidak pernah di-set -> AttributeError
+#   - `e.strerror` tidak ada pada banyak exception -> error saat log
+# =============================================================================
 
-import socket, threading, thread, select, signal, sys, time, getopt
+import socket
+import threading
+import select
+import sys
+import time
+import getopt
 
-# Listen
+# --- Konfigurasi -------------------------------------------------------------
+# Hanya bind ke localhost: port ini diakses oleh stunnel ([ws-stunnel]
+# accept = 2096 -> connect = 700), bukan langsung dari internet.
 LISTENING_ADDR = '127.0.0.1'
-if sys.argv[1:]:
-  LISTENING_PORT = sys.argv[1]
-else:
-  LISTENING_PORT = 700  
-#Pass
+try:
+    LISTENING_PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 700
+except ValueError:
+    LISTENING_PORT = 700
+
 PASS = ''
 
-# CONST
 BUFLEN = 4096 * 4
 TIMEOUT = 60
 DEFAULT_HOST = '127.0.0.1:69'
-RESPONSE = 'HTTP/1.1 101 Switching Protocols\r\nContent-Length: 104857600000\r\n\r\n'
+RESPONSE = b'HTTP/1.1 101 Switching Protocols\r\nContent-Length: 104857600000\r\n\r\n'
+
 
 class Server(threading.Thread):
     def __init__(self, host, port):
         threading.Thread.__init__(self)
+        self.daemon = True
         self.running = False
         self.host = host
         self.port = port
@@ -30,12 +50,13 @@ class Server(threading.Thread):
         self.logLock = threading.Lock()
 
     def run(self):
-        self.soc = socket.socket(socket.AF_INET)
+        self.soc = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.soc.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.soc.settimeout(2)
-        intport = int(self.port)
-        self.soc.bind((self.host, intport))
-        self.soc.listen(0)
+        # `listen(0)` (versi lama) membuat backlog nol -> koneksi ditolak saat
+        # ramai. Pakai 128.
+        self.soc.bind((self.host, int(self.port)))
+        self.soc.listen(128)
         self.running = True
 
         try:
@@ -45,71 +66,72 @@ class Server(threading.Thread):
                     c.setblocking(1)
                 except socket.timeout:
                     continue
+                except OSError:
+                    break
 
                 conn = ConnectionHandler(c, self, addr)
                 conn.start()
                 self.addConn(conn)
         finally:
             self.running = False
-            self.soc.close()
+            try:
+                self.soc.close()
+            except OSError:
+                pass
 
     def printLog(self, log):
-        self.logLock.acquire()
-        print log
-        self.logLock.release()
+        with self.logLock:
+            print(log, flush=True)
 
     def addConn(self, conn):
-        try:
-            self.threadsLock.acquire()
+        with self.threadsLock:
             if self.running:
                 self.threads.append(conn)
-        finally:
-            self.threadsLock.release()
 
     def removeConn(self, conn):
-        try:
-            self.threadsLock.acquire()
-            self.threads.remove(conn)
-        finally:
-            self.threadsLock.release()
+        with self.threadsLock:
+            try:
+                self.threads.remove(conn)
+            except ValueError:
+                pass
 
     def close(self):
-        try:
-            self.running = False
-            self.threadsLock.acquire()
-
-            threads = list(self.threads)
-            for c in threads:
+        self.running = False
+        with self.threadsLock:
+            for c in list(self.threads):
                 c.close()
-        finally:
-            self.threadsLock.release()
 
 
 class ConnectionHandler(threading.Thread):
     def __init__(self, socClient, server, addr):
         threading.Thread.__init__(self)
+        self.daemon = True
         self.clientClosed = False
         self.targetClosed = True
         self.client = socClient
-        self.client_buffer = ''
+        self.target = None
+        self.client_buffer = b''
         self.server = server
         self.log = 'Connection: ' + str(addr)
+        # `self.method` dulu tidak pernah di-set, padahal dibaca di
+        # connect_target() -> AttributeError saat host tanpa ":port".
+        self.method = 'CONNECT'
 
     def close(self):
         try:
             if not self.clientClosed:
                 self.client.shutdown(socket.SHUT_RDWR)
                 self.client.close()
-        except:
+        except OSError:
             pass
         finally:
             self.clientClosed = True
 
         try:
-            if not self.targetClosed:
+            if not self.targetClosed and self.target is not None:
                 self.target.shutdown(socket.SHUT_RDWR)
                 self.target.close()
-        except:
+        except OSError:
             pass
         finally:
             self.targetClosed = True
@@ -119,63 +141,62 @@ class ConnectionHandler(threading.Thread):
             self.client_buffer = self.client.recv(BUFLEN)
 
             hostPort = self.findHeader(self.client_buffer, 'X-Real-Host')
-
             if hostPort == '':
                 hostPort = DEFAULT_HOST
 
             split = self.findHeader(self.client_buffer, 'X-Split')
-
             if split != '':
                 self.client.recv(BUFLEN)
 
             if hostPort != '':
                 passwd = self.findHeader(self.client_buffer, 'X-Pass')
-				
+
                 if len(PASS) != 0 and passwd == PASS:
                     self.method_CONNECT(hostPort)
                 elif len(PASS) != 0 and passwd != PASS:
-                    self.client.send('HTTP/1.1 400 WrongPass!\r\n\r\n')
+                    self.client.send(b'HTTP/1.1 400 WrongPass!\r\n\r\n')
                 elif hostPort.startswith('127.0.0.1') or hostPort.startswith('localhost'):
                     self.method_CONNECT(hostPort)
                 else:
-                    self.client.send('HTTP/1.1 403 Forbidden!\r\n\r\n')
+                    self.client.send(b'HTTP/1.1 403 Forbidden!\r\n\r\n')
             else:
-                print '- No X-Real-Host!'
-                self.client.send('HTTP/1.1 400 NoXRealHost!\r\n\r\n')
+                print('- No X-Real-Host!', flush=True)
+                self.client.send(b'HTTP/1.1 400 NoXRealHost!\r\n\r\n')
 
         except Exception as e:
-            self.log += ' - error: ' + e.strerror
+            # `e.strerror` tidak ada pada banyak exception (mis. ValueError)
+            # -> dulu error saat menulis log, menutupi error aslinya.
+            detail = getattr(e, 'strerror', None) or str(e)
+            self.log += ' - error: ' + detail
             self.server.printLog(self.log)
-	    pass
         finally:
             self.close()
             self.server.removeConn(self)
 
     def findHeader(self, head, header):
+        """Ambil nilai header dari buffer. Buffer berupa bytes (Python 3)."""
+        if isinstance(head, bytes):
+            head = head.decode('latin-1')
         aux = head.find(header + ': ')
-
         if aux == -1:
             return ''
-
         aux = head.find(':', aux)
-        head = head[aux+2:]
+        head = head[aux + 2:]
         aux = head.find('\r\n')
-
         if aux == -1:
             return ''
-
-        return head[:aux];
+        return head[:aux].strip()
 
     def connect_target(self, host):
         i = host.find(':')
         if i != -1:
-            port = int(host[i+1:])
+            port = int(host[i + 1:])
             host = host[:i]
         else:
-            if self.method=='CONNECT':
+            if self.method == 'CONNECT':
                 port = 443
             else:
-                port = sys.argv[1]
+                port = int(sys.argv[1]) if len(sys.argv) > 1 else LISTENING_PORT
 
         (soc_family, soc_type, proto, _, address) = socket.getaddrinfo(host, port)[0]
 
@@ -185,11 +206,9 @@ class ConnectionHandler(threading.Thread):
 
     def method_CONNECT(self, path):
         self.log += ' - CONNECT ' + path
-
         self.connect_target(path)
         self.client.sendall(RESPONSE)
-        self.client_buffer = ''
-
+        self.client_buffer = b''
         self.server.printLog(self.log)
         self.doCONNECT()
 
@@ -199,25 +218,28 @@ class ConnectionHandler(threading.Thread):
         error = False
         while True:
             count += 1
-            (recv, _, err) = select.select(socs, [], socs, 3)
+            try:
+                (recv, _, err) = select.select(socs, [], socs, 3)
+            except (OSError, ValueError):
+                break
             if err:
                 error = True
             if recv:
                 for in_ in recv:
-		    try:
+                    try:
                         data = in_.recv(BUFLEN)
                         if data:
-			    if in_ is self.target:
-				self.client.send(data)
+                            if in_ is self.target:
+                                self.client.sendall(data)
                             else:
                                 while data:
                                     byte = self.target.send(data)
                                     data = data[byte:]
-
                             count = 0
-			else:
-			    break
-		    except:
+                        else:
+                            error = True
+                            break
+                    except OSError:
                         error = True
                         break
             if count == TIMEOUT:
@@ -227,16 +249,15 @@ class ConnectionHandler(threading.Thread):
 
 
 def print_usage():
-    print 'Usage: proxy.py -p <port>'
-    print '       proxy.py -b <bindAddr> -p <port>'
-    print '       proxy.py -b 0.0.0.0 -p 80'
+    print('Usage: ws-stunnel <port>')
+    print('       ws-stunnel -b <bindAddr> -p <port>')
+
 
 def parse_args(argv):
     global LISTENING_ADDR
     global LISTENING_PORT
-    
     try:
-        opts, args = getopt.getopt(argv,"hb:p:",["bind=","port="])
+        opts, _ = getopt.getopt(argv, 'hb:p:', ['bind=', 'port='])
     except getopt.GetoptError:
         print_usage()
         sys.exit(2)
@@ -244,27 +265,27 @@ def parse_args(argv):
         if opt == '-h':
             print_usage()
             sys.exit()
-        elif opt in ("-b", "--bind"):
+        elif opt in ('-b', '--bind'):
             LISTENING_ADDR = arg
-        elif opt in ("-p", "--port"):
+        elif opt in ('-p', '--port'):
             LISTENING_PORT = int(arg)
 
 
 def main(host=LISTENING_ADDR, port=LISTENING_PORT):
-    print "\n:-------PythonProxy-------:\n"
-    print "Listening addr: " + LISTENING_ADDR
-    print "Listening port: " + str(LISTENING_PORT) + "\n"
-    print ":-------------------------:\n"
+    print('\n:-------PythonProxy (py3)-------:\n', flush=True)
+    print('Listening addr: ' + LISTENING_ADDR, flush=True)
+    print('Listening port: ' + str(LISTENING_PORT) + '\n', flush=True)
+    print(':--------------------------------:\n', flush=True)
     server = Server(LISTENING_ADDR, LISTENING_PORT)
     server.start()
     while True:
         try:
             time.sleep(2)
         except KeyboardInterrupt:
-            print 'Stopping...'
+            print('Stopping...', flush=True)
             server.close()
             break
 
-#######    parse_args(sys.argv[1:])
+
 if __name__ == '__main__':
     main()

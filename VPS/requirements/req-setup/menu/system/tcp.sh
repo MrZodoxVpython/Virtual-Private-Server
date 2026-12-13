@@ -113,10 +113,17 @@ installbbrplus(){
 		kernel_version="4.14.129_bbrplus" #fix a bug
 	elif [[ "${release}" == "debian" || "${release}" == "ubuntu" ]]; then
 		mkdir bbrplus && cd bbrplus
-		wget -N ${github}/bbrplus/debian-ubuntu/${bit}/linux-headers-${kernel_version}.deb
-		wget -N ${github}/bbrplus/debian-ubuntu/${bit}/linux-image-${kernel_version}.deb
-		dpkg -i linux-headers-${kernel_version}.deb
-		dpkg -i linux-image-${kernel_version}.deb
+		# Verifikasi unduhan: dulu `wget -N` tanpa cek, lalu `dpkg -i` pada file
+		# yang tidak ada / berisi halaman 404 -> kernel TIDAK terpasang tapi
+		# script tetap mencetak "started successfully".
+		if ! wget -N ${github}/bbrplus/debian-ubuntu/${bit}/linux-headers-${kernel_version}.deb \
+		   || ! wget -N ${github}/bbrplus/debian-ubuntu/${bit}/linux-image-${kernel_version}.deb; then
+			echo -e "${Error}Gagal mengunduh paket kernel BBRplus."
+			cd .. && rm -rf bbrplus
+			return 1
+		fi
+		dpkg -i linux-headers-${kernel_version}.deb || { echo -e "${Error}headers gagal dipasang"; cd .. && rm -rf bbrplus; return 1; }
+		dpkg -i linux-image-${kernel_version}.deb   || { echo -e "${Error}image gagal dipasang";   cd .. && rm -rf bbrplus; return 1; }
 		cd .. && rm -rf bbrplus
 	fi
 	detele_kernel
@@ -185,7 +192,11 @@ startbbrmod(){
 	if [[ "${release}" == "centos" ]]; then
 		yum install -y make gcc
 		mkdir bbrmod && cd bbrmod
-		wget -N ${github}/bbr/tcp_tsunami.c
+		if ! wget -N ${github}/bbr/tcp_tsunami.c || [ ! -s tcp_tsunami.c ]; then
+			echo -e "${Error}Gagal mengunduh tcp_tsunami.c"
+			cd .. && rm -rf bbrmod
+			return 1
+		fi
 		echo "obj-m:=tcp_tsunami.o" > Makefile
 		make -C /lib/modules/$(uname -r)/build M=`pwd` modules CC=/usr/bin/gcc
 		chmod +x ./tcp_tsunami.ko
@@ -202,9 +213,13 @@ startbbrmod(){
 		fi
 		apt-get -y install make gcc
 		mkdir bbrmod && cd bbrmod
-		wget -N ${github}/bbr/tcp_tsunami.c
+		if ! wget -N ${github}/bbr/tcp_tsunami.c || [ ! -s tcp_tsunami.c ]; then
+			echo -e "${Error}Gagal mengunduh tcp_tsunami.c"
+			cd .. && rm -rf bbrmod
+			return 1
+		fi
 		echo "obj-m:=tcp_tsunami.o" > Makefile
-		ln -s /usr/bin/gcc /usr/bin/gcc-4.9
+		ln -sf /usr/bin/gcc /usr/bin/gcc-4.9
 		make -C /lib/modules/$(uname -r)/build M=`pwd` modules CC=/usr/bin/gcc-4.9
 		install tcp_tsunami.ko /lib/modules/$(uname -r)/kernel
 		cp -rf ./tcp_tsunami.ko /lib/modules/$(uname -r)/kernel/net/ipv4
@@ -225,7 +240,12 @@ startbbrmod_nanqinlang(){
 	if [[ "${release}" == "centos" ]]; then
 		yum install -y make gcc
 		mkdir bbrmod && cd bbrmod
-		wget -N https://raw.githubusercontent.com/chiakge/Linux-NetSpeed/master/bbr/centos/tcp_nanqinlang.c
+		if ! wget -N https://raw.githubusercontent.com/chiakge/Linux-NetSpeed/master/bbr/centos/tcp_nanqinlang.c \
+		   || [ ! -s tcp_nanqinlang.c ]; then
+			echo -e "${Error}Gagal mengunduh tcp_nanqinlang.c"
+			cd .. && rm -rf bbrmod
+			return 1
+		fi
 		echo "obj-m := tcp_nanqinlang.o" > Makefile
 		make -C /lib/modules/$(uname -r)/build M=`pwd` modules CC=/usr/bin/gcc
 		chmod +x ./tcp_nanqinlang.ko
@@ -242,7 +262,12 @@ startbbrmod_nanqinlang(){
 		fi
 		apt-get -y install make gcc-4.9
 		mkdir bbrmod && cd bbrmod
-		wget -N https://raw.githubusercontent.com/chiakge/Linux-NetSpeed/master/bbr/tcp_nanqinlang.c
+		if ! wget -N https://raw.githubusercontent.com/chiakge/Linux-NetSpeed/master/bbr/tcp_nanqinlang.c \
+		   || [ ! -s tcp_nanqinlang.c ]; then
+			echo -e "${Error}Gagal mengunduh tcp_nanqinlang.c"
+			cd .. && rm -rf bbrmod
+			return 1
+		fi
 		echo "obj-m := tcp_nanqinlang.o" > Makefile
 		make -C /lib/modules/$(uname -r)/build M=`pwd` modules CC=/usr/bin/gcc-4.9
 		install tcp_nanqinlang.ko /lib/modules/$(uname -r)/kernel
@@ -294,7 +319,11 @@ remove_all(){
 	sed -i '/net.ipv4.tcp_rmem/d' /etc/sysctl.conf
 	sed -i '/net.ipv4.tcp_wmem/d' /etc/sysctl.conf
 	sed -i '/net.ipv4.tcp_mtu_probing/d' /etc/sysctl.conf
-	sed -i '/net.ipv4.ip_forward/d' /etc/sysctl.conf
+	# JANGAN hapus net.ipv4.ip_forward: itu bukan setting akselerasi TCP,
+	# melainkan syarat routing OpenVPN/WireGuard. Dulu ikut terhapus oleh
+	# remove_all() dan startbbr() tidak menambahkannya lagi -> setelah reboot
+	# ip_forward=0 dan semua client VPN tidak bisa meneruskan paket.
+	grep -q '^net.ipv4.ip_forward' /etc/sysctl.conf || echo "net.ipv4.ip_forward = 1" >> /etc/sysctl.conf
 	sed -i '/fs.inotify.max_user_instances/d' /etc/sysctl.conf
 	sed -i '/net.ipv4.tcp_syncookies/d' /etc/sysctl.conf
 	sed -i '/net.ipv4.tcp_fin_timeout/d' /etc/sysctl.conf
@@ -308,7 +337,7 @@ remove_all(){
 	sed -i '/net.ipv4.tcp_max_syn_backlog/d' /etc/sysctl.conf
 	sed -i '/net.core.netdev_max_backlog/d' /etc/sysctl.conf
 	sed -i '/net.ipv4.tcp_slow_start_after_idle/d' /etc/sysctl.conf
-	sed -i '/net.ipv4.ip_forward/d' /etc/sysctl.conf
+	# net.ipv4.ip_forward TIDAK dihapus (syarat routing VPN, lihat catatan di atas)
 	if [[ -e /appex/bin/lotServer.sh ]]; then
 		fetch_run https://github.com/MoeClub/lotServer/raw/master/Install.sh uninstall
 	fi
@@ -333,6 +362,8 @@ optimizing_system(){
 	sed -i '/net.ipv4.tcp_max_syn_backlog/d' /etc/sysctl.conf
 	sed -i '/net.core.netdev_max_backlog/d' /etc/sysctl.conf
  	sed -i '/net.ipv4.tcp_slow_start_after_idle/d' /etc/sysctl.conf
+	# ip_forward dihapus di sini HANYA karena blok di bawah menuliskannya lagi
+	# (net.ipv4.ip_forward = 1). Jangan hapus baris ini tanpa memastikan itu.
 	sed -i '/net.ipv4.ip_forward/d' /etc/sysctl.conf
 	echo "fs.file-max = 1000000
 fs.inotify.max_user_instances = 8192
@@ -377,8 +408,14 @@ Update_Shell(){
 		read -p "(default: y):" yn
 		[[ -z "${yn}" ]] && yn="y"
 		if [[ ${yn} == [Yy] ]]; then
-			wget -N ${github}/tcp.sh && chmod +x tcp.sh
-			echo -e "The script has been updated to the latest version[ ${sh_new_ver} ] !"
+			# Verifikasi: dulu `wget -N` lalu langsung `chmod +x` dan mengklaim
+			# "updated", padahal kalau unduhan gagal file lama/rusak tetap dipakai.
+			if wget -N ${github}/tcp.sh && [ -s tcp.sh ] && bash -n tcp.sh 2>/dev/null; then
+				chmod +x tcp.sh
+				echo -e "The script has been updated to the latest version[ ${sh_new_ver} ] !"
+			else
+				echo -e "${Error} Update failed, keeping the current script."
+			fi
 		else
 			echo && echo "	Cancelled..." && echo
 		fi
@@ -470,7 +507,7 @@ esac
 detele_kernel(){
 	if [[ "${release}" == "centos" ]]; then
 		rpm_total=`rpm -qa | grep kernel | grep -v "${kernel_version}" | grep -v "noarch" | wc -l`
-		if [ "${rpm_total}" > "1" ]; then
+		if [ "${rpm_total}" -gt 1 ]; then
 			echo -e "Detected ${rpm_total} remaining cores, starting to uninstall..."
 for((integer = 1; integer <= ${rpm_total}; integer++)); do
 rpm_del=`rpm -qa | grep kernel | grep -v "${kernel_version}" | grep -v "noarch" | head -${integer}`
@@ -484,7 +521,7 @@ echo -e "Incorrect number of cores detected, please check!" && exit 1
 		fi
 	elif [[ "${release}" == "debian" || "${release}" == "ubuntu" ]]; then
 		deb_total=`dpkg -l | grep linux-image | awk '{print $2}' | grep -v "${kernel_version}" | wc -l`
-		if [ "${deb_total}" > "1" ]; then
+		if [ "${deb_total}" -gt 1 ]; then
 			echo -e "Detected ${deb_total} remaining kernels, starting to uninstall..."
 for((integer = 1; integer <= ${deb_total}; integer++)); do
 deb_del=`dpkg -l|grep linux-image | awk '{print $2}' | grep -v "${kernel_version}" | head -${integer}`

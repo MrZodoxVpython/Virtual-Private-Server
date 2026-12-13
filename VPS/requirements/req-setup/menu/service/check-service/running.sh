@@ -23,8 +23,11 @@ color2='\e[34;1m'
 color3='\e[0m'
 
 # Getting IP Validation
-dateFromServer=$(curl -v --insecure --silent https://google.com/ 2>&1 | grep Date | sed -e 's/< Date: //')
-biji=`date +"%Y-%m-%d" -d "$dateFromServer"`
+# Dulu blok ini memanggil `curl -v https://google.com` hanya untuk membaca
+# header Date, lalu hasilnya disimpan ke $biji yang TIDAK PERNAH dipakai.
+# Efeknya: menu "running" menggantung beberapa detik tanpa alasan.
+# Jam sistem sendiri sudah disinkronkan systemd-timesyncd, jadi dibuang.
+
 #########################
 
 red='\e[1;31m'
@@ -32,7 +35,10 @@ green='\e[1;32m'
 NC='\e[0m'
 green() { echo -e "\\033[32;1m${*}\\033[0m"; }
 red() { echo -e "\\033[31;1m${*}\\033[0m"; }
-PERMISSION
+# `PERMISSION` adalah fungsi milik menu.sh. running.sh dipanggil sebagai
+# program terpisah dari m-system.sh, jadi fungsi itu TIDAK ada di sini ->
+# bash mencetak "PERMISSION: command not found" setiap kali menu dibuka.
+# Gerbang lisensi sudah dijalankan menu.sh, jadi panggilan ini dibuang.
 clear
 
 # GETTING OS INFORMATION
@@ -44,42 +50,60 @@ URL_SUPPORT=$HOME_URL
 basedong=$ID
 
 # VPS ISP INFORMATION
-echo -e "$ITAM"
-MYIP=$(curl -s ifconfig.me )
+# (baris `echo -e "$ITAM"` dihapus: $ITAM tidak pernah didefinisikan)
+# Timeout wajib: menu "running" dulu bisa menggantung >30 detik kalau
+# ifconfig.me / ipinfo.io lambat atau diblokir (sering di VPS ID).
+MYIP=$(curl -s --connect-timeout 5 --max-time 8 ifconfig.me 2>/dev/null)
+[ -z "$MYIP" ] && MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 # Token ipinfo opsional — set IPINFO_TOKEN di environment atau /etc/xray/.ipinfo_token.
 if [ -z "${IPINFO_TOKEN:-}" ] && [ -r /etc/xray/.ipinfo_token ]; then
     IPINFO_TOKEN="$(tr -d '[:space:]' < /etc/xray/.ipinfo_token)"
 fi
 if [ -n "${IPINFO_TOKEN:-}" ]; then
-    REGION=$( curl -s "ipinfo.io/region?token=${IPINFO_TOKEN}" )
-    CITY=$( curl -s "ipinfo.io/city?token=${IPINFO_TOKEN}" )
+    REGION=$( curl -s --connect-timeout 5 --max-time 8 "ipinfo.io/region?token=${IPINFO_TOKEN}" 2>/dev/null )
+    CITY=$( curl -s --connect-timeout 5 --max-time 8 "ipinfo.io/city?token=${IPINFO_TOKEN}" 2>/dev/null )
 else
-    REGION=$( curl -s ipinfo.io/region )
-    CITY=$( curl -s ipinfo.io/city )
+    REGION=$( curl -s --connect-timeout 5 --max-time 8 ipinfo.io/region 2>/dev/null )
+    CITY=$( curl -s --connect-timeout 5 --max-time 8 ipinfo.io/city 2>/dev/null )
 fi
 
 # CHEK STATUS
-tls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-vless_tls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-nontls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-vless_nontls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-trojan_server=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-shadowsocks=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-dropbear_status=$(/etc/init.d/dropbear status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+# Status service: JANGAN parsing `systemctl status | grep Active`.
+#   - Output systemctl dilokalkan (LANG=id_ID -> "Aktif: aktif (running)"),
+#     sehingga `grep Active` kosong dan semua status tampil "Not Running".
+#   - `/etc/init.d/xxx status` sama sekali tidak pernah mencetak kata "Active"
+#     (Debian: "* sshd is running"), jadi ssh/cron/vnstat/fail2ban/stunnel
+#     SELALU merah walau service-nya hidup.
+# Pakai `systemctl is-active` yang keluarannya stabil: active/inactive/failed.
+svc_state() {
+    # $1 = nama unit systemd ATAU path init script
+    local name="$1" out
+    if [[ "$name" == /* ]]; then
+        name="$(basename "$name")"
+        case "$name" in
+            ssh) name="ssh" ;;
+            sshd) name="ssh" ;;
+        esac
+    fi
+    out="$(systemctl is-active "$name" 2>/dev/null)"
+    [ -z "$out" ] && out="$(systemctl is-active "${name}.service" 2>/dev/null)"
+    printf '%s' "$out"
+}
 
-wstls=$(systemctl status ws-stunnel.service | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-
-stunnel_service=$(/etc/init.d/stunnel4 status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-
-ssh_service=$(/etc/init.d/ssh status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-
-vnstat_service=$(/etc/init.d/vnstat status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-
-cron_service=$(/etc/init.d/cron status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-
-fail2ban_service=$(/etc/init.d/fail2ban status | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-
-wsdrop=$(systemctl status ws-dropbear.service | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
+tls_v2ray_status=$(svc_state xray)
+vless_tls_v2ray_status=$(svc_state xray)
+nontls_v2ray_status=$(svc_state xray)
+vless_nontls_v2ray_status=$(svc_state xray)
+trojan_server=$(svc_state xray)
+shadowsocks=$(svc_state xray)
+dropbear_status=$(svc_state dropbear)
+wstls=$(svc_state ws-stunnel)
+stunnel_service=$(svc_state stunnel4)
+ssh_service=$(svc_state ssh)
+vnstat_service=$(svc_state vnstat)
+cron_service=$(svc_state cron)
+fail2ban_service=$(svc_state fail2ban)
+wsdrop=$(svc_state ws-dropbear)
 
 # COLOR VALIDATION
 RED='\033[0;31m'
@@ -93,6 +117,9 @@ LIGHT='\033[0;37m'
 clear
 
 # STATUS SERVICE OPENVPN
+# $oovpn tidak pernah didefinisikan di file ini -> selalu "Not Running".
+# Pakai status systemd langsung, sama seperti service lain.
+oovpn=$(systemctl is-active openvpn@server 2>/dev/null || systemctl is-active openvpn 2>/dev/null)
 if [[ $oovpn == "active" ]]; then
   status_openvpn=" ${GREEN}Running ${NC}( No Error )"
 else
@@ -100,102 +127,104 @@ else
 fi
 
 # STATUS SERVICE  SSH 
-if [[ $ssh_service == "running" ]]; then 
+if [[ $ssh_service == "active" ]]; then 
    status_ssh=" ${GREEN}Running ${NC}( No Error )"
 else
    status_ssh="${RED}  Not Running ${NC}  ( Error )"
 fi
 
-# STATUS SERVICE  SQUID 
-if [[ $squid_service == "running" ]]; then 
+# STATUS SERVICE  SQUID
+# $squid_service juga tidak pernah didefinisikan -> status selalu merah.
+squid_service=$(systemctl is-active squid 2>/dev/null)
+if [[ $squid_service == "active" ]]; then 
    status_squid=" ${GREEN}Running ${NC}( No Error )"
 else
    status_squid="${RED}  Not Running ${NC}  ( Error )"
 fi
 
 # STATUS SERVICE  VNSTAT 
-if [[ $vnstat_service == "running" ]]; then 
+if [[ $vnstat_service == "active" ]]; then 
    status_vnstat=" ${GREEN}Running ${NC}( No Error )"
 else
    status_vnstat="${RED}  Not Running ${NC}  ( Error )"
 fi
 
 # STATUS SERVICE  CRONS 
-if [[ $cron_service == "running" ]]; then 
+if [[ $cron_service == "active" ]]; then 
    status_cron=" ${GREEN}Running ${NC}( No Error )"
 else
    status_cron="${RED}  Not Running ${NC}  ( Error )"
 fi
 
 # STATUS SERVICE  FAIL2BAN 
-if [[ $fail2ban_service == "running" ]]; then 
+if [[ $fail2ban_service == "active" ]]; then 
    status_fail2ban=" ${GREEN}Running ${NC}( No Error )"
 else
    status_fail2ban="${RED}  Not Running ${NC}  ( Error )"
 fi
 
 # STATUS SERVICE  TLS 
-if [[ $tls_v2ray_status == "running" ]]; then 
+if [[ $tls_v2ray_status == "active" ]]; then 
    status_tls_v2ray=" ${GREEN}Running${NC} ( No Error )"
 else
    status_tls_v2ray="${RED}  Not Running${NC}   ( Error )"
 fi
 
 # STATUS SERVICE NON TLS V2RAY
-if [[ $nontls_v2ray_status == "running" ]]; then 
+if [[ $nontls_v2ray_status == "active" ]]; then 
    status_nontls_v2ray=" ${GREEN}Running ${NC}( No Error )${NC}"
 else
    status_nontls_v2ray="${RED}  Not Running ${NC}  ( Error )${NC}"
 fi
 
 # STATUS SERVICE VLESS HTTPS
-if [[ $vless_tls_v2ray_status == "running" ]]; then
+if [[ $vless_tls_v2ray_status == "active" ]]; then
   status_tls_vless=" ${GREEN}Running${NC} ( No Error )"
 else
   status_tls_vless="${RED}  Not Running ${NC}  ( Error )${NC}"
 fi
 
 # STATUS SERVICE VLESS HTTP
-if [[ $vless_nontls_v2ray_status == "running" ]]; then
+if [[ $vless_nontls_v2ray_status == "active" ]]; then
   status_nontls_vless=" ${GREEN}Running${NC} ( No Error )"
 else
   status_nontls_vless="${RED}  Not Running ${NC}  ( Error )${NC}"
 fi
 # STATUS SERVICE TROJAN
-if [[ $trojan_server == "running" ]]; then 
+if [[ $trojan_server == "active" ]]; then 
    status_virus_trojan=" ${GREEN}Running ${NC}( No Error )${NC}"
 else
    status_virus_trojan="${RED}  Not Running ${NC}  ( Error )${NC}"
 fi
 # STATUS SERVICE DROPBEAR
-if [[ $dropbear_status == "running" ]]; then 
+if [[ $dropbear_status == "active" ]]; then 
    status_beruangjatuh=" ${GREEN}Running${NC} ( No Error )${NC}"
 else
    status_beruangjatuh="${RED}  Not Running ${NC}  ( Error )${NC}"
 fi
 
 # STATUS SERVICE STUNNEL
-if [[ $stunnel_service == "running" ]]; then 
+if [[ $stunnel_service == "active" ]]; then 
    status_stunnel=" ${GREEN}Running ${NC}( No Error )"
 else
    status_stunnel="${RED}  Not Running ${NC}  ( Error )}"
 fi
 # STATUS SERVICE WEBSOCKET TLS
-if [[ $wstls == "running" ]]; then 
+if [[ $wstls == "active" ]]; then 
    swstls=" ${GREEN}Running ${NC}( No Error )${NC}"
 else
    swstls="${RED}  Not Running ${NC}  ( Error )${NC}"
 fi
 
 # STATUS SERVICE WEBSOCKET DROPBEAR
-if [[ $wsdrop == "running" ]]; then 
+if [[ $wsdrop == "active" ]]; then 
    swsdrop=" ${GREEN}Running ${NC}( No Error )${NC}"
 else
    swsdrop="${RED}  Not Running ${NC}  ( Error )${NC}"
 fi
 
 # STATUS SHADOWSOCKS
-if [[ $shadowsocks == "running" ]]; then 
+if [[ $shadowsocks == "active" ]]; then 
    status_shadowsocks=" ${GREEN}Running ${NC}( No Error )${NC}"
 else
    status_shadowsocks="${RED}  Not Running ${NC}  ( Error )${NC}"

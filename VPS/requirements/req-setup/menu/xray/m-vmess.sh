@@ -24,13 +24,25 @@ echo -e ""
 read -p " Select menu :  "  opt
 echo -e ""
 case $opt in
-1) clear ; add-ws ; exit ;;
-2) clear ; trialvmess ; exit ;;
-3) clear ; renew-ws ; exit ;;
-4) clear ; del-ws ; exit ;;
-5) clear ; cek-ws ; exit ;;
-6) clear ; cat /etc/log-create-vmess.log ; exit ;;
-0) clear ; menu ; exit ;;
+# Dulu setiap opsi diakhiri `; exit` — subcommand sudah kembali ke menu
+# sendiri, jadi `exit` hanya membuat menu tertutup setelah satu aksi.
+1) clear ; add-ws ;;
+2) clear ; trialvmess ;;
+3) clear ; renew-ws ;;
+4) clear ; del-ws ;;
+5) clear ; cek-ws ;;
+6) clear
+   # Log baru ada setelah ada akun yang dibuat. Tanpa cek, `cat` mencetak
+   # "No such file or directory" lalu menu langsung tertutup.
+   if [ -s /etc/log-create-vmess.log ]; then
+       cat /etc/log-create-vmess.log
+   else
+       echo "Belum ada akun vmess yang dibuat (log kosong)."
+   fi
+   echo ""
+   read -n 1 -s -r -p "Press any key to back on menu"
+   m-vmess ;;
+0) clear ; menu ;;
 x) exit ;;
-*) echo "Input tidak tersedia! " ; sleep 1 ; m-sshovpn ;;
+*) echo "Input tidak tersedia! " ; sleep 1 ; m-vmess ;;
 esac

@@ -20,8 +20,12 @@ fi
 
 umask 077
 WORK="$(mktemp -d /tmp/restore.XXXXXX)"
-ROLLBACK="${WORK}/rollback"
+# Rollback HARUS di luar $WORK: trap di bawah menghapus $WORK saat script
+# selesai, jadi rollback di dalam /tmp akan hilang tepat ketika user
+# membutuhkannya (pesan "Rollback manual: cp -a ..." jadi tidak berguna).
+ROLLBACK="/root/restore-rollback.$(date +%Y%m%d%H%M%S)"
 mkdir -p "$ROLLBACK"
+chmod 700 "$ROLLBACK"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "=== 🔁 MENU RESTORE BACKUP VPN ==="

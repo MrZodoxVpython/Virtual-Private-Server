@@ -31,6 +31,19 @@ read -p " Select menu : " Restart
 echo -e ""
 sleep 1
 clear
+# Helper: restart service lewat init script bila ada, kalau tidak lewat systemctl.
+# Dulu semua baris `/etc/init.d/xxx restart` dipanggil buta. Di image Debian
+# minimal (tanpa init script, atau service tidak terpasang) setiap baris
+# mencetak "No such file or directory" dan menu tampak rusak.
+init_restart() {
+    local svc="$1"
+    if [ -x "/etc/init.d/$svc" ]; then
+        "/etc/init.d/$svc" restart >/dev/null 2>&1 || true
+    elif systemctl list-unit-files 2>/dev/null | grep -q "^${svc}\.service"; then
+        systemctl restart "$svc" >/dev/null 2>&1 || true
+    fi
+}
+
 case $Restart in
                 1)
                 clear
@@ -40,23 +53,37 @@ case $Restart in
                 echo -e ""
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
-                /etc/init.d/ssh restart
-                /etc/init.d/dropbear restart
-                /etc/init.d/stunnel4 restart
-                /etc/init.d/openvpn restart
-                /etc/init.d/fail2ban restart
-                /etc/init.d/cron restart
-                /etc/init.d/nginx restart
-                /etc/init.d/squid restart
+                init_restart ssh
+                init_restart dropbear
+                init_restart stunnel4
+                init_restart openvpn
+                init_restart fail2ban
+                init_restart cron
+                init_restart nginx
+                init_restart squid
                 echo -e "[ \033[32mok\033[0m ] Restarting xray Service (via systemctl) "
                 sleep 0.5
+                # Dulu `systemctl restart xray` lalu `xray.service` — unit yang
+                # SAMA direstart dua kali, memutus koneksi user dua kali.
                 systemctl restart xray
-                systemctl restart xray.service
                 echo -e "[ \033[32mok\033[0m ] Restarting badvpn Service (via systemctl) "
+                sleep 0.5
+                # Matikan dulu proses badvpn lama. Tanpa ini, setiap "restart"
+                # hanya menambah proses baru di port yang sama -> bind gagal
+                # ("Address already in use") dan proses lama tetap jalan.
+                # `screen` belum tentu terpasang; tanpa guard, badvpn tidak
+                # pernah hidup dan pesan errornya tidak jelas.
+                if ! command -v screen >/dev/null 2>&1; then
+                    echo -e "[ \033[31mERR\033[0m ] 'screen' tidak terpasang — badvpn dilewati."
+                    echo "   Pasang: apt install -y screen"
+                else
+                pkill -f badvpn-udpgw 2>/dev/null
+                screen -wipe >/dev/null 2>&1
                 sleep 0.5
                 screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7100 --max-clients 500
                 screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 500
                 screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 500
+                fi
                 sleep 0.5
                 echo -e "[ \033[32mok\033[0m ] Restarting websocket Service (via systemctl) "
                 sleep 0.5
@@ -83,7 +110,7 @@ case $Restart in
                 echo -e ""
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
-                /etc/init.d/ssh restart
+                init_restart ssh
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] SSH Service Restarted"
                 echo ""
@@ -100,7 +127,7 @@ case $Restart in
                 echo -e ""
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
-                /etc/init.d/dropbear restart
+                init_restart dropbear
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] Dropbear Service Restarted"
                 echo ""
@@ -117,7 +144,7 @@ case $Restart in
                 echo -e ""
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
-                /etc/init.d/stunnel4 restart
+                init_restart stunnel4
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] Stunnel4 Service Restarted"
                 echo ""
@@ -134,7 +161,7 @@ case $Restart in
                 echo -e ""
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
-                /etc/init.d/openvpn restart
+                init_restart openvpn
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] Openvpn Service Restarted"
                 echo ""
@@ -151,7 +178,7 @@ case $Restart in
                 echo -e ""
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
-                /etc/init.d/squid restart
+                init_restart squid
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] Squid Service Restarted"
                 echo ""
@@ -168,7 +195,7 @@ case $Restart in
                 echo -e ""
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
-                /etc/init.d/nginx restart
+                init_restart nginx
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] Nginx Service Restarted"
                 echo ""
@@ -186,7 +213,21 @@ case $Restart in
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
                 echo -e "[ \033[32mok\033[0m ] Restarting badvpn Service (via systemctl) "
+                # Restart = matikan lalu start, bukan start dobel.
+                if ! command -v screen >/dev/null 2>&1; then
+                    echo -e "[ \033[31mERR\033[0m ] 'screen' tidak terpasang — badvpn dilewati."
+                    echo "   Pasang: apt install -y screen"
+                else
+                pkill -f badvpn-udpgw 2>/dev/null
+                screen -wipe >/dev/null 2>&1
+                sleep 0.5
+                # Opsi 8 dulu hanya membuka port 7300, sedangkan opsi 1 membuka
+                # 7100/7200/7300. Samakan agar "restart badvpn" tidak mematikan
+                # port 7100/7200 yang dipakai klien.
+                screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7100 --max-clients 500
+                screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7200 --max-clients 500
                 screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7300 --max-clients 500
+                fi
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] Badvpn Service Restarted"
                 echo ""
@@ -204,8 +245,9 @@ case $Restart in
                 echo -e "[ \033[32mInfo\033[0m ] Restart Begin"
                 sleep 1
                 echo -e "[ \033[32mok\033[0m ] Restarting xray Service (via systemctl) "
+                # Dulu `systemctl restart xray` lalu `xray.service` — unit yang
+                # SAMA direstart dua kali, memutus koneksi user dua kali.
                 systemctl restart xray
-                systemctl restart xray.service
                 sleep 0.5
                 echo -e "[ \033[32mInfo\033[0m ] XRAY Service Restarted"
                 echo ""

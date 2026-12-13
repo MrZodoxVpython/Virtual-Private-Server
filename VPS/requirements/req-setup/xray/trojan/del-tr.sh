@@ -44,8 +44,17 @@ read -rp "  Input Username : " user
 if [ -z "$user" ]; then
   m-trojan
 else
-  exp=$(grep -wE "^#! $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort | uniq)
-  sed -i "/^#! $user $exp/,/^},{/d" /etc/xray/config.json
+  exp=$(grep -wE "^#! $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort -u | head -n1)
+  # Hapus SETIAP blok user (ws & grpc bisa punya tanggal berbeda).
+  if [ -z "$exp" ]; then
+    echo -e "\033[0;31mUser $user tidak ditemukan.\033[0m"
+    read -n 1 -s -r -p "   Press any key to back on menu"
+    m-trojan
+  fi
+  while IFS= read -r _exp; do
+    [ -z "$_exp" ] && continue
+    sed -i "/^#! $user $_exp/,/^},{/d" /etc/xray/config.json
+  done < <(grep -wE "^#! $user" "/etc/xray/config.json" | cut -d ' ' -f 3 | sort -u)
   systemctl restart xray > /dev/null 2>&1
   clear
   echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"

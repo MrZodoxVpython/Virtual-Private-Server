@@ -39,31 +39,44 @@ RESULT=$(
   tail -n "$TAIL_LINES" "$LOGFILE" | \
   awk -v red="$RED" -v yellow="$YELLOW" -v green="$GREEN" -v nc="$NC" -v threshold="$THRESHOLD" '
   {
-    match($0, /([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+).*email:[[:space:]]*([a-zA-Z0-9._-]+)/, m)
-    if (m[1] != "" && m[2] != "") {
-      user = m[2]
-      ip = m[1]
-      data[user][ip] = 1
+    # Portabel: match() 3-argumen hanya ada di gawk. Pakai substr() supaya
+    # jalan juga di mawk (default Debian/Ubuntu).
+    line = $0
+    if (match(line, /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) {
+      ip = substr(line, RSTART, RLENGTH)
+    } else {
+      ip = ""
+    }
+    user = ""
+    if (match(line, /email:[[:space:]]*[a-zA-Z0-9._-]+/)) {
+      seg = substr(line, RSTART, RLENGTH)
+      sub(/^email:[[:space:]]*/, "", seg)
+      user = seg
+    }
+    if (ip != "" && user != "") {
+      # Array 2-dimensi (data[u][ip]) hanya di gawk. Pakai SUBSEP agar
+      # portabel ke mawk (default Debian/Ubuntu).
+      data[user, ip] = 1
     }
   }
   END {
-    for (u in data) {
-      count = 0
-      iplist = ""
-      for (i in data[u]) {
-        count++
-        iplist = iplist i ", "
-      }
-
+    for (key in data) {
+      split(key, parts, SUBSEP)
+      u = parts[1]
+      i = parts[2]
+      count[u]++
+      iplist[u] = iplist[u] i ", "
+    }
+    for (u in count) {
       # Pewarnaan berdasarkan jumlah IP
-      if (count > 10)
+      if (count[u] > 10)
         color = red
-      else if (count > threshold)
+      else if (count[u] > threshold)
         color = yellow
       else
         color = green
 
-      printf "%s%-25s %-10d %s%s\n", color, u, count, iplist, nc
+      printf "%s%-25s %-10d %s%s\n", color, u, count[u], iplist[u], nc
     }
   }' | sort
 )

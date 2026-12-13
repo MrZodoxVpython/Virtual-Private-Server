@@ -31,5 +31,5 @@ case $opt in
 5) clear ; cat /etc/log-create-shadowsocks.log ; exit ;;
 0) clear ; menu ;;
 x) exit ;;
-*) echo "Benjamin-notif: Input tidak tersedia!" ; sleep 1 ; m-ssws ;;
+*) echo "Benjamin-notif: Input tidak tersedia!" ; sleep 1 ; m-system ;;
 esac

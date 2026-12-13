@@ -10,6 +10,17 @@ NC='\e[0m'
 # (wget -qO- ...) yang menambah latensi/timeout. Ambil dari cache lokal saja.
 MYIP="$(awk -F= '/^IP=/{print $2; exit}' /var/lib/ipvps.conf 2>/dev/null)"
 echo "Checking VPS"
+# Guard: tanpa vnstat, semua opsi menu ini hanya mencetak
+# "vnstat: command not found" lalu kembali ke menu tanpa penjelasan.
+if ! command -v vnstat >/dev/null 2>&1; then
+    clear
+    echo -e "\e[1;31m vnstat belum terpasang.\e[0m"
+    echo " Pasang dengan: apt install -y vnstat && systemctl enable --now vnstat"
+    echo ""
+    read -n 1 -s -r -p "Press any key to back on menu"
+    bw
+    exit 0
+fi
 clear
 echo -e "\e[1;33m -------------------------------------------------\e[0m"
 echo -e "\e[1;34m                 BANDWITH MONITOR                 \e[0m"

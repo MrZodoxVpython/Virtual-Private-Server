@@ -47,7 +47,21 @@ if [[ -z "$cek_user" ]]; then
 fi
 
 read -p "Expired (days): " masaaktif
-exp=$(echo "$cek_user" | cut -d ' ' -f 3 | sort | uniq)
+# Ambil tanggal PERTAMA saja. Dulu `sort | uniq` bisa menghasilkan dua baris
+# (blok ws & grpc beda tanggal) -> `date -d "$exp"` gagal dan hitungan kacau.
+exp=$(echo "$cek_user" | head -n1 | cut -d ' ' -f 3)
+if ! date -d "$exp" >/dev/null 2>&1; then
+    echo "Tanggal kadaluarsa tidak valid: $exp"
+    read -n 1 -s -r -p "Press any key to return to menu"
+    m-trojan
+    exit 1
+fi
+if ! [[ "$masaaktif" =~ ^[0-9]+$ ]] || [[ "$masaaktif" -le 0 ]]; then
+    echo "Masukkan angka hari yang valid (>0)."
+    read -n 1 -s -r -p "Press any key to return to menu"
+    m-trojan
+    exit 1
+fi
 now=$(date +%Y-%m-%d)
 d1=$(date -d "$exp" +%s)
 d2=$(date -d "$now" +%s)
@@ -55,7 +69,12 @@ exp2=$(( (d1 - d2) / 86400 ))
 exp3=$((exp2 + masaaktif))
 exp4=$(date -d "$exp3 days" +"%Y-%m-%d")
 
-sed -i "/^#! $user/c\#! $user $exp4" /etc/xray/config.json
+# Backup lalu ganti SEMUA baris user (ws & grpc), bukan hanya yang cocok pertama.
+cp -a /etc/xray/config.json "/etc/xray/config.json.bak.$(date +%Y%m%d%H%M%S)"
+_tmp=$(mktemp)
+awk -v u="$user" -v ne="$exp4" '
+  { if ($1=="#!" && $2==u) print "#! " u " " ne; else print $0 }
+' /etc/xray/config.json > "$_tmp" && mv "$_tmp" /etc/xray/config.json
 systemctl restart xray > /dev/null 2>&1
 
 clear

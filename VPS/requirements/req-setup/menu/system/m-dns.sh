@@ -44,41 +44,72 @@ case $dns in
 clear
 echo ""
 read -p "Please Insert DNS : " dns1
-if [ -z $dns1 ]; then
+if [ -z "$dns1" ]; then
 echo ""
 echo "Please Insert DNS !"
 sleep 1
 clear
-dns
+m-dns
 fi
-rm /etc/resolv.conf
-rm /etc/resolvconf/resolv.conf.d/head
-touch /etc/resolv.conf
-touch /etc/resolvconf/resolv.conf.d/head
+# Validasi: $dns1 ditulis ke resolv.conf. Tanpa cek, input seperti
+# "8.8.8.8\nnameserver 1.1.1.1" menyisipkan baris tambahan, dan teks
+# sembarang membuat resolusi DNS VPS mati total (semua service ikut gagal).
+if ! [[ "$dns1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] \
+   || ! awk -F. '{for(i=1;i<=4;i++) if($i>255) exit 1}' <<<"$dns1"; then
+    echo "❌ Alamat DNS tidak valid (contoh: 8.8.8.8)."
+    sleep 1
+    clear
+    m-dns
+fi
+
+# `rm /etc/resolv.conf` berbahaya: di banyak image Debian/Ubuntu file itu
+# SYMLINK ke /run/resolvconf/resolv.conf atau dikelola systemd-resolved.
+# Menghapusnya membuat resolusi DNS mati sampai reboot. Tulis isinya saja.
+if [ -L /etc/resolv.conf ]; then
+    # symlink: tulis ke target agar tidak merusak manajemen resolver
+    _target="$(readlink -f /etc/resolv.conf)"
+    printf 'nameserver %s\n' "$dns1" > "$_target" 2>/dev/null \
+        || printf 'nameserver %s\n' "$dns1" > /etc/resolv.conf
+else
+    printf 'nameserver %s\n' "$dns1" > /etc/resolv.conf
+fi
+
+# /etc/resolvconf/... hanya ada bila paket resolvconf terpasang.
+if [ -d /etc/resolvconf/resolv.conf.d ]; then
+    printf 'nameserver %s\n' "$dns1" > /etc/resolvconf/resolv.conf.d/head
+    systemctl restart resolvconf.service 2>/dev/null || true
+fi
+
 echo "$dns1" > /root/dns
-echo "nameserver $dns1" >> /etc/resolv.conf
-echo "nameserver $dns1" >> /etc/resolvconf/resolv.conf.d/head
-systemctl restart resolvconf.service
 echo ""
 echo -e "\e[032;1mDNS $dns1 sucessfully insert in VPS\e[0m"
 echo ""
-cat /etc/resolvconf/resolv.conf.d/head
+cat /etc/resolv.conf
 sleep 1
 clear
-dns
+m-dns
 ;;
 2)
 clear
 echo ""
 read -p "Reset To Default DNS [Y/N]: " -e answer
 if [ "$answer" = 'y' ] || [ "$answer" = 'Y' ]; then
-rm /root/dns
+rm -f /root/dns
 echo ""
 echo -e "[ ${GREEN}INFO${NC} ] Delete Resolv.conf DNS"
-echo "nameserver 8.8.8.8" > /etc/resolv.conf
+if [ -L /etc/resolv.conf ]; then
+    _target="$(readlink -f /etc/resolv.conf)"
+    printf 'nameserver 8.8.8.8\n' > "$_target" 2>/dev/null \
+        || printf 'nameserver 8.8.8.8\n' > /etc/resolv.conf
+else
+    printf 'nameserver 8.8.8.8\n' > /etc/resolv.conf
+fi
 sleep 1
-echo -e "[ ${GREEN}INFO${NC} ] Delete Resolv.conf.d/head DNS"
-echo "nameserver 8.8.8.8" > /etc/resolvconf/resolv.conf.d/head
+if [ -d /etc/resolvconf/resolv.conf.d ]; then
+    echo -e "[ ${GREEN}INFO${NC} ] Delete Resolv.conf.d/head DNS"
+    printf 'nameserver 8.8.8.8\n' > /etc/resolvconf/resolv.conf.d/head
+    systemctl restart resolvconf.service 2>/dev/null || true
+fi
 sleep 1
 else if [ "$answer" = 'n' ] || [ "$answer" = 'N' ]; then
 echo -e ""
@@ -87,7 +118,7 @@ sleep 1
 fi
 fi
 clear
-dns
+m-dns
 ;;
 0)
 clear
@@ -96,6 +127,6 @@ m-system
 *)
 echo "Please enter an correct number"
 clear
-dns
+m-dns
 ;;
 esac
