@@ -8,7 +8,20 @@ RED='\033[0;31m'; NC='\033[0m'; GREEN='\033[0;32m'
 
 MYIP=$(wget -qO- ipv4.icanhazip.com)
 echo "Checking VPS..."
-IZIN=$(curl -s https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ipmini | grep -w "$MYIP")
+# Cek permission IP — cache lokal 24 jam (dulu fetch GitHub tiap run = kill-switch remote)
+IPMINI_CACHE="/etc/xray/ipmini"
+if [ ! -s "$IPMINI_CACHE" ] || [ $(( $(date +%s) - $(stat -c %Y "$IPMINI_CACHE" 2>/dev/null || echo 0) )) -gt 86400 ]; then
+    mkdir -p /etc/xray
+    if curl -fsS --connect-timeout 5 --max-time 15 -o "${IPMINI_CACHE}.tmp" \
+         "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ipmini" 2>/dev/null; then
+        install -m 600 "${IPMINI_CACHE}.tmp" "$IPMINI_CACHE"
+    fi
+    rm -f "${IPMINI_CACHE}.tmp"
+fi
+IZIN=$(grep -w "$MYIP" "$IPMINI_CACHE" 2>/dev/null)
+if [ -s /etc/xray/ipmini.local ]; then
+    IZIN="${IZIN}$(grep -w "$MYIP" /etc/xray/ipmini.local 2>/dev/null)"
+fi
 
 if [[ -z "$IZIN" ]]; then
     echo -e "${RED}Permission Denied!${NC}"

@@ -13,12 +13,22 @@ public/fonts/*.ttf
 .env.*
 *.pem
 *.key
+*.crt
 *.p12
 *.pfx
+*.ovpn
+*.zip
+database.db
 credentials.json
 *credentials*
 var.txt
 *.pass
+.cf_token
+.cf_id
+.cf_key
+.telegram
+.ipinfo_token
+ipmini.local
 
 # --- Build / runtime junk ---
 __pycache__/

@@ -8,10 +8,20 @@ MYIP=$(wget -qO- ipinfo.io/ip);
 clear
 apt install jq curl -y
 sub=$(</dev/urandom tr -dc a-z | head -c4)
-DOMAIN=tokomard.store
-SUB_DOMAIN=${sub}tokomard.store
-CF_ID=tokomard@gmail.com
-CF_KEY=1ff2e2bfc5f3341e1e7a70ed2c1a333841a8b
+DOMAIN="${CF_DOMAIN:-tokomard.store}"
+SUB_DOMAIN=${sub}${DOMAIN}
+# Kredensial Cloudflare dibaca dari environment / file lokal, tidak di-commit.
+#   export CF_ID="email@domain" CF_KEY="<global-api-key>"
+if [ -z "${CF_ID:-}" ] && [ -r /etc/xray/.cf_id ]; then
+    CF_ID="$(tr -d '[:space:]' < /etc/xray/.cf_id)"
+fi
+if [ -z "${CF_KEY:-}" ] && [ -r /etc/xray/.cf_key ]; then
+    CF_KEY="$(tr -d '[:space:]' < /etc/xray/.cf_key)"
+fi
+if [ -z "${CF_ID:-}" ] || [ -z "${CF_KEY:-}" ]; then
+    echo "ERROR: CF_ID / CF_KEY belum diset. Set environment atau /etc/xray/.cf_id + /etc/xray/.cf_key (chmod 600)." >&2
+    exit 1
+fi
 set -euo pipefail
 IP=$(curl -sS ifconfig.me);
 echo "Updating DNS for ${SUB_DOMAIN}..."

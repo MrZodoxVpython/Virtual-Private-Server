@@ -1,3 +1,4 @@
+#!/bin/bash
 # =========================================
 # Quick Setup | Script Setup Manager
 # Edition : Stable Edition 1.0
@@ -60,17 +61,24 @@ service sshd restart
 
 #konfigurasi slowdns
 rm -rf /etc/slowdns
-mkdir -m 777 /etc/slowdns
-wget -q -O /etc/slowdns/server.key "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/server.key"
-wget -q -O /etc/slowdns/server.pub "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/server.pub"
+mkdir -m 755 /etc/slowdns
 wget -q -O /etc/slowdns/slowdns-server "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/slowdns-server"
 wget -q -O /etc/slowdns/slowdns-client "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/slowdns-client"
+chmod +x /etc/slowdns/slowdns-server /etc/slowdns/slowdns-client
 
-cd
-chmod +x /etc/slowdns/server.key
-chmod +x /etc/slowdns/server.pub
-chmod +x /etc/slowdns/slowdns-server
-chmod +x /etc/slowdns/slowdns-client
+# Keypair SlowDNS dibuat LOKAL. Dulu server.key/server.pub diambil dari repo
+# (private key publik = siapa pun bisa menyamar sebagai server SlowDNS-mu).
+if [ ! -s /etc/slowdns/server.key ]; then
+    /etc/slowdns/slowdns-server -gen-key \
+        -privkey-file /etc/slowdns/server.key \
+        -pubkey-file  /etc/slowdns/server.pub || {
+            echo "Gagal membuat keypair SlowDNS" >&2
+            exit 1
+        }
+fi
+chmod 600 /etc/slowdns/server.key
+chmod 644 /etc/slowdns/server.pub
+
 cd
 
 wget -q -O /etc/systemd/system/client-slowdns.service "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client-slowdns.service"

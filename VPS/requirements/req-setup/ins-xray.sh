@@ -33,12 +33,23 @@ sleep 2
 
 # === KONFIGURASI ===
 DOMAIN=$(cat /etc/xray/domain)
-CF_Token="v-twyDjZZiUNsu9WXxt5uaYrQC4u0gIV6cFUl9p8"
 CERT_DIR="/etc/xray"
 ACME_DIR="$HOME/.acme.sh"
 
-# === 1. EXPORT TOKEN CLOUDFLARE ===
-export CF_Token="${CF_Token}"
+# === 1. TOKEN CLOUDFLARE (JANGAN HARDCODE) ===
+# Token dibaca dari environment atau file lokal yang tidak di-commit.
+# Set sebelum menjalankan installer:
+#   export CF_Token="<token-baru>"
+# atau simpan di /etc/xray/.cf_token (chmod 600).
+if [ -z "${CF_Token:-}" ] && [ -r /etc/xray/.cf_token ]; then
+    CF_Token="$(tr -d '[:space:]' < /etc/xray/.cf_token)"
+fi
+if [ -z "${CF_Token:-}" ]; then
+    red "[ BENJAMIN ] CF_Token kosong — sertifikat wildcard dilewati."
+    red "             Set CF_Token atau isi /etc/xray/.cf_token (chmod 600)."
+else
+    export CF_Token
+fi
 
 # === 2. INSTALASI acme.sh ===
 echo -e "\e[1;32m[ BENJAMIN ] Installing acme.sh for wildcard certificate issuance\e[0m"
@@ -78,8 +89,8 @@ echo -e "\e[1;32m[ SUCCESS ] Wildcard certificate installed and Nginx restarted 
 #curl https://get.acme.sh | sh
 #export PATH="/root/.acme.sh:$PATH"
 
-# *** SET VARIABEL CLOUDflare API TOKEN DISINI ***
-#CF_Token="v-twyDjZZiUNsu9WXxt5uaYrQC4u0gIV6cFUl9p8"
+# *** SET VARIABEL CLOUDFLARE API TOKEN DISINI ***
+#CF_Token="<token-baru>"
 #export CF_Token
 
 # issue wildcard certificate menggunakan DNS API Cloudflare
@@ -569,15 +580,13 @@ cd
 
 yellow "[ BENJAMIN ] === PROCESSING INSTALL ACCOUNT CONTROLS ==="
 wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/acc-control.sh -O /etc/xray/auto-lock.sh && chmod +x /etc/xray/auto-lock.sh
+
+# autocommit-service: hanya disalin, TIDAK dijalankan otomatis.
+# Aktifkan secara sadar lewat /etc/xray/autocommit.conf (lihat header script).
 wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/etc/autocommit-service.sh \
  -O /etc/xray/autocommit-service.sh \
-&& chmod +x /etc/xray/autocommit-service.sh \
-&& /etc/xray/autocommit-service.sh
-systemctl daemon-reload
-systemctl enable autocommit
-systemctl restart autocommit
-
-green "=== ACCOUNT CONTROLS INSTALLED ==="
+&& chmod +x /etc/xray/autocommit-service.sh
+green "=== ACCOUNT CONTROLS INSTALLED (autocommit NONAKTIF) ==="
 
 cd /usr/bin/
 

@@ -11,9 +11,43 @@ MYIP=$(curl -sS ipv4.icanhazip.com)
 echo "Checking VPS"
 clear
 
+# === Daftar IP berlisensi =====================================================
+# Dulu: curl ke GitHub SETIAP kali menu dibuka → repo compromise = kill-switch
+# remote (penyerang bisa menghapus/mengubah baris IP kapan saja).
+# Sekarang: cache lokal 24 jam + fallback ke cache lama + allowlist lokal.
+IPMINI_URL="${IPMINI_URL:-https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ipmini}"
+IPMINI_CACHE="/etc/xray/ipmini"
+IPMINI_LOCAL="/etc/xray/ipmini.local"
+
+ipmini_get() {
+    local max_age=86400 age tmp
+    if [ -s "$IPMINI_CACHE" ]; then
+        age=$(( $(date +%s) - $(stat -c %Y "$IPMINI_CACHE" 2>/dev/null || echo 0) ))
+        if [ "$age" -lt "$max_age" ]; then
+            cat "$IPMINI_CACHE"
+            [ -s "$IPMINI_LOCAL" ] && cat "$IPMINI_LOCAL"
+            return 0
+        fi
+    fi
+    tmp="$(mktemp)"
+    if curl -fsS --connect-timeout 5 --max-time 15 -o "$tmp" "$IPMINI_URL" 2>/dev/null && [ -s "$tmp" ]; then
+        mkdir -p "$(dirname "$IPMINI_CACHE")"
+        install -m 600 "$tmp" "$IPMINI_CACHE"
+        rm -f "$tmp"
+        cat "$IPMINI_CACHE"
+        [ -s "$IPMINI_LOCAL" ] && cat "$IPMINI_LOCAL"
+        return 0
+    fi
+    rm -f "$tmp"
+    # fetch gagal: pakai cache lama (jangan brick VPS sendiri)
+    [ -s "$IPMINI_CACHE" ] && cat "$IPMINI_CACHE"
+    [ -s "$IPMINI_LOCAL" ] && cat "$IPMINI_LOCAL"
+    return 0
+}
+
 # Fungsi untuk mengecek user dan IP
 CekUserIp() {
-    curl -sS https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ipmini > /root/tmp
+    ipmini_get > /root/tmp
     ttl=$(date +%Y-%m-%d)
 
     while read -r line; do
@@ -40,9 +74,14 @@ CekUserIp() {
 }
 
 # Ambil nama dari IP
-Name=$(curl -sS https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ipmini | grep $MYIP | awk '{print $3}')
-echo $Name > /usr/local/etc/.$Name.ini
-CekOne=$(cat /usr/local/etc/.$Name.ini)
+Name=$(ipmini_get | grep -w "$MYIP" | awk '{print $3}')
+if [ -z "$Name" ]; then
+    echo -e "\e[1;31mPermission Denied!\e[0m IP ($MYIP) tidak terdaftar di ipmini."
+    exit 1
+fi
+mkdir -p /usr/local/etc
+echo "$Name" > "/usr/local/etc/.$Name.ini"
+CekOne=$(cat "/usr/local/etc/.$Name.ini")
 
 # Fungsi cek expired
 CheckExp() {
@@ -58,7 +97,7 @@ CheckExp() {
 
 # Fungsi untuk cek izin akses VPS
 PERMISSION() {
-    IZIN=$(curl -sS https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ipmini | awk '{print $2}' | grep $MYIP)
+    IZIN=$(ipmini_get | awk '{print $2}' | grep -w "$MYIP")
     if [ "$MYIP" = "$IZIN" ]; then
         CheckExp
     else
@@ -89,7 +128,7 @@ fi
 if [ "$res" = "Expired" ]; then
     Exp="\e[36mExpired\033[0m"
 else
-    Exp=$(curl -sS https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/ipmini | grep $MYIP | awk '{print $4}')
+    Exp=$(ipmini_get | grep -w "$MYIP" | awk '{print $4}')
 fi
 
 # Variabel warna tambahan

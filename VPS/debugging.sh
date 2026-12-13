@@ -12,9 +12,9 @@ fix_and_retry() {
     echo -ne "\n🛠 Apakah Anda ingin mencoba memperbaiki masalah ini? (y/n): "
     read -r confirm
     if [[ $confirm == "y" ]]; then
-        $fix_func
+        "$fix_func"
         echo -e "\n🔁 Menjalankan ulang langkah #$step untuk memastikan perbaikan..."
-        eval "step_$step"
+        "step_$step"
     fi
 }
 
@@ -199,7 +199,7 @@ step_12() {
 echo -e "\n========== TROJAN XRAY DEBUG TOOL ==========\n"
 
 for i in {1..12}; do
-    eval "step_$i"
+    "step_$i"
 done
 
 echo -e "\n✅ Debugging selesai. Silakan periksa hasil di atas.\n"

@@ -1,62 +1,97 @@
-cat > /etc/systemd/system/autocommit.service <<EOF
+#!/bin/bash
+# =============================================================================
+# autocommit-service.sh — OPSIONAL, TIDAK AKTIF SECARA DEFAULT
+#
+# Versi lama menjalankan watcher sebagai User=root yang otomatis
+# `git add .` + `git push origin main` setiap ada perubahan. Itu berbahaya:
+#   - commit apa pun (termasuk file rahasia) langsung terdorong ke GitHub
+#   - berjalan sebagai root tanpa batas
+#   - tidak ada allowlist file
+#
+# Versi ini:
+#   - TIDAK dipasang otomatis (installer hanya menyalin file ini)
+#   - hanya jalan bila kamu set AUTOCOMMIT_ENABLE=1 di /etc/xray/autocommit.conf
+#   - jalan sebagai user khusus, bukan root
+#   - hanya commit path yang di-allowlist
+#   - TIDAK push otomatis; push harus manual
+# =============================================================================
+set -euo pipefail
+
+CONF="/etc/xray/autocommit.conf"
+SERVICE="/etc/systemd/system/autocommit.service"
+SCRIPT="/usr/local/bin/autocommit-watch.sh"
+
+if [ "${AUTOCOMMIT_ENABLE:-0}" != "1" ] && ! grep -qs '^AUTOCOMMIT_ENABLE=1' "$CONF"; then
+    echo "[autocommit] Dinonaktifkan. Untuk mengaktifkan:"
+    echo "  1. buat /etc/xray/autocommit.conf berisi:"
+    echo "       AUTOCOMMIT_ENABLE=1"
+    echo "       WATCH_REPOS=(/var/www/html/Website-Tokomard-Panel)"
+    echo "       ALLOW_PATHS=(content/ src/)"
+    echo "  2. jalankan ulang script ini dengan AUTOCOMMIT_ENABLE=1"
+    exit 0
+fi
+
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+WATCH_REPOS=("${WATCH_REPOS[@]:-/var/www/html/Website-Tokomard-Panel}")
+ALLOW_PATHS=("${ALLOW_PATHS[@]:-content/}")
+
+# --- user tanpa hak root ---
+if ! id autocommit >/dev/null 2>&1; then
+    useradd --system --create-home --shell /usr/sbin/nologin autocommit
+fi
+
+cat > "$SCRIPT" <<'WATCHEOF'
+#!/bin/bash
+set -uo pipefail
+CONF="/etc/xray/autocommit.conf"
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+WATCH_REPOS=("${WATCH_REPOS[@]:-/var/www/html/Website-Tokomard-Panel}")
+ALLOW_PATHS=("${ALLOW_PATHS[@]:-content/}")
+
+while true; do
+    inotifywait -r -q -e modify,create,delete,move "${WATCH_REPOS[@]}" || sleep 5
+    for repo in "${WATCH_REPOS[@]}"; do
+        [ -d "$repo/.git" ] || continue
+        cd "$repo" || continue
+        # hanya stage path yang di-allowlist
+        for p in "${ALLOW_PATHS[@]}"; do
+            [ -e "$p" ] && git add -- "$p"
+        done
+        if ! git diff --cached --quiet; then
+            git commit -m "auto: $(date '+%Y-%m-%d %H:%M:%S')" >/dev/null 2>&1 || true
+            echo "[autocommit] committed in $repo (belum di-push)"
+        fi
+    done
+done
+WATCHEOF
+chmod 755 "$SCRIPT"
+chown root:root "$SCRIPT"
+
+cat > "$SERVICE" <<EOF
 [Unit]
-Description=Multi-Repo Git Auto Commit & Push
+Description=Git auto-commit watcher (opt-in, no auto-push)
 After=network.target
 
 [Service]
-ExecStart=/etc/xray/autocommit.sh
-Restart=always
-User=root
-Environment=GIT_SSH_COMMAND=ssh
+Type=simple
+User=autocommit
+Group=autocommit
+ExecStart=$SCRIPT
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target
 EOF
-cat > /etc/xray/autocommit.sh <<EOF
-#!/bin/bash
 
-# Daftar direktori git yang ingin dimonitor
-WATCH_REPOS=(
-  "/var/www/html/Website-Tokomard-Panel"
-  "/var/www/html/telegram_bot_panel"
-  # Tambahkan repo lain di sini
-)
-
-echo "🌀 Auto-commit watcher started..."
-echo "🔍 Monitoring these repos:"
-for dir in "${WATCH_REPOS[@]}"; do
-    echo " - $dir"
-done
-
-# Loop selamanya
-while true; do
-    # Tunggu perubahan di semua repo
-    inotifywait -r -e modify,create,delete,move "${WATCH_REPOS[@]}"
-
-    # Setelah perubahan terdeteksi, iterasi semua repo
-    for repo in "${WATCH_REPOS[@]}"; do
-        if [ -d "$repo/.git" ]; then
-            cd "$repo" || continue
-
-            # Tambahkan dan commit jika ada perubahan
-            if ! git diff --quiet || ! git diff --cached --quiet; then
-                git add .
-                git commit -m "Auto commit developing progress By Benjamin.Wickman : $(date '+%Y-%m-%d %H:%M:%S')" 2>/dev/null
-
-                # Push ke origin (main/master tergantung)
-                git push origin main #HEAD 2>/dev/null
-
-                echo "✅ Changes committed in $repo"
-            fi
-        fi
-    done
-done
-
-EOF
-# Ubah permission
-chmod 644 /etc/systemd/system/autocommit.service
-chmod +x /etc/xray/autocommit.sh
-
-# Reload systemd agar service dikenali
-systemctl daemon-reexec
+chmod 644 "$SERVICE"
 systemctl daemon-reload
+systemctl enable autocommit.service
+systemctl restart autocommit.service
+echo "[autocommit] aktif sebagai user 'autocommit' (tanpa auto-push)"

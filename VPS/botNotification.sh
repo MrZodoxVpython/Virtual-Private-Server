@@ -1,15 +1,35 @@
 #!/bin/bash
+# Kirim notifikasi Telegram. Kredensial TIDAK boleh di-hardcode di repo.
+#
+# Set lewat environment:
+#   export TELEGRAM_BOT_TOKEN="123456:ABC..."
+#   export TELEGRAM_CHAT_ID="123456789"
+# atau simpan di /etc/xray/.telegram (chmod 600):
+#   TELEGRAM_BOT_TOKEN=...
+#   TELEGRAM_CHAT_ID=...
 
-# Fungsi untuk mengirim notifikasi menggunakan Telegram Bot API
+TOKEN="${TELEGRAM_BOT_TOKEN:-}"
+CHAT_ID="${TELEGRAM_CHAT_ID:-}"
+
+if [ -z "$TOKEN" ] || [ -z "$CHAT_ID" ]; then
+    if [ -r /etc/xray/.telegram ]; then
+        # shellcheck disable=SC1091
+        . /etc/xray/.telegram
+        TOKEN="${TELEGRAM_BOT_TOKEN:-}"
+        CHAT_ID="${TELEGRAM_CHAT_ID:-}"
+    fi
+fi
+
 send_notification() {
-    chat_id="789523384BFOqyn1"
-    token="AAFHoizryE7HdEOgIrfM0bJ-sftBFOqynAo"
-    message="$1"
-
-    curl -s -X POST "https://api.telegram.org/bot$token/sendMessage" \
-        -d chat_id="$chat_id" \
+    local message="$1"
+    if [ -z "$TOKEN" ] || [ -z "$CHAT_ID" ]; then
+        echo "[notify] TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID belum diset — notifikasi dilewati." >&2
+        return 0
+    fi
+    curl -s -X POST "https://api.telegram.org/bot${TOKEN}/sendMessage" \
+        -d chat_id="${CHAT_ID}" \
         -d text="$message" \
-        -d parse_mode="HTML"
+        -d parse_mode="HTML" >/dev/null
 }
 
 # Instalasi paket-paket yang diperlukan

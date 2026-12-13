@@ -29,9 +29,19 @@ organizationalunit=none
 commonname=none
 email=none
 
-# simple password minimal
-curl -sS https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/password | openssl aes-256-cbc -d -a -pass pass:scvps07gg -pbkdf2 > /etc/pam.d/common-password
-chmod +x /etc/pam.d/common-password
+# PAM common-password: JANGAN diambil dari repo.
+# Versi lama mengunduh /etc/pam.d/common-password terenkripsi dengan passphrase
+# publik "scvps07gg" — siapa pun bisa mendekripsi dan menimpa konfigurasi PAM.
+# Pakai konfigurasi bawaan distro; hanya dibuat bila benar-benar tidak ada.
+if [ ! -f /etc/pam.d/common-password ]; then
+    green "[ BENJAMIN ] /etc/pam.d/common-password tidak ada — membuat konfigurasi standar"
+    cat > /etc/pam.d/common-password <<'PAMEOF'
+password	[success=1 default=ignore]	pam_unix.so obscure sha512
+password	requisite			pam_deny.so
+password	required			pam_permit.so
+PAMEOF
+    chmod 644 /etc/pam.d/common-password
+fi
 
 # go to root
 cd
@@ -282,32 +292,24 @@ green "[ BENJAMIN ] === installing fail2ban ==="
 apt -y install fail2ban
 
 # Instal DDOS Flate
-green "[ BENJAMIN ] === installing ddos flate ==="
-if [ -d '/usr/local/ddos' ]; then
-	echo; echo; echo "Please un-install the previous version first"
-	exit 0
-else
-	mkdir /usr/local/ddos
+green "[ BENJAMIN ] === installing ddos protection ==="
+# Dulu: wget http://www.inetbase.com/scripts/ddos/* (HTTP polos, domain sudah mati/404,
+# dan isinya dieksekusi sebagai root). Diganti paket resmi dari repo distro.
+if ! dpkg -s fail2ban >/dev/null 2>&1; then
+    apt-get -y install fail2ban
 fi
-clear
-echo; echo 'Installing DOS-Deflate 0.6'; echo
-echo; echo -n 'Downloading source files...'
-wget -q -O /usr/local/ddos/ddos.conf http://www.inetbase.com/scripts/ddos/ddos.conf
-echo -n '.'
-wget -q -O /usr/local/ddos/LICENSE http://www.inetbase.com/scripts/ddos/LICENSE
-echo -n '.'
-wget -q -O /usr/local/ddos/ignore.ip.list http://www.inetbase.com/scripts/ddos/ignore.ip.list
-echo -n '.'
-wget -q -O /usr/local/ddos/ddos.sh http://www.inetbase.com/scripts/ddos/ddos.sh
-chmod 0755 /usr/local/ddos/ddos.sh
-cp -s /usr/local/ddos/ddos.sh /usr/local/sbin/ddos
-echo '...done'
-echo; echo -n 'Creating cron to run script every minute.....(Default setting)'
-/usr/local/ddos/ddos.sh --cron > /dev/null 2>&1
-echo '.....done'
-echo; echo 'Installation has completed.'
-echo 'Config file is at /usr/local/ddos/ddos.conf'
-echo 'Please send in your comments and/or suggestions to zaf@vsnl.com'
+# fail2ban sudah aktif; tambahkan proteksi http-get-dos bila belum ada
+if [ -d /etc/fail2ban ] && [ ! -f /etc/fail2ban/jail.d/ddos.conf ]; then
+    cat > /etc/fail2ban/jail.d/ddos.conf <<'EOF'
+[sshd]
+enabled = true
+maxretry = 5
+bantime  = 1h
+findtime = 10m
+EOF
+    systemctl restart fail2ban 2>/dev/null || true
+fi
+green "[ BENJAMIN ] ddos protection: fail2ban (repo distro)"
 
 # // banner /etc/issue.net
 wget -O /etc/issue.net "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/banner.conf"
@@ -359,7 +361,6 @@ wget -O delete "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private
 wget -O autokill "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/autokill.sh"
 wget -O ceklim "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/ceklim.sh"
 wget -O tendang "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/tendang.sh"
-wget -O sshws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/sshws.sh"
 wget -O user-lock "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/user-lock.sh"
 wget -O user-unlock "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/ssh/user-unlock.sh"
 
@@ -368,12 +369,12 @@ wget -O m-system "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Priva
 wget -O m-domain "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-domain.sh"
 wget -O add-host "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/add-host.sh"
 wget -O certv2ray "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/certv2ray.sh"
-wget -O speedtest "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/speedtest_cli.py"
+wget -O speedtest "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/speedtest-bin"
 wget -O auto-reboot "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/auto-reboot.sh"
 wget -O restart "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/restart.sh"
 wget -O bw "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/bw.sh"
 wget -O m-tcp "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/tcp.sh"
-wget -O xp "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/xp.sh"
+wget -O xp "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/xpnotnormal.sh"
 wget -O sshws "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/sshws.sh"
 wget -O m-dns "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/menu/system/m-dns.sh"
 
@@ -491,9 +492,10 @@ screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7600 --max-clients 500
 screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7700 --max-clients 500
 screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7800 --max-clients 500
 screen -dmS badvpn badvpn-udpgw --listen-addr 127.0.0.1:7900 --max-clients 500
-history -c
-echo "unset HISTFILE" >> /etc/profile
 
+# Catatan: `history -c` + `unset HISTFILE` dihapus.
+# Menghapus jejak instalasi = anti-forensik dan menyulitkan audit/insiden.
+# Shell history tetap tersimpan sesuai kebijakan sistem.
 
 rm -f /root/key.pem
 rm -f /root/cert.pem

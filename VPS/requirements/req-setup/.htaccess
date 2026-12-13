@@ -1,0 +1,12 @@
+# Blokir akses ke file tersembunyi & direktori sensitif
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+# Jangan tampilkan daftar direktori
+Options -Indexes
+
+# Larang akses ke file konfigurasi/backup
+<FilesMatch "\.(conf|key|crt|pem|ovpn|zip|bak|old|swp)$">
+    Require all denied
+</FilesMatch>

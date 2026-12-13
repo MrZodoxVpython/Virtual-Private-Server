@@ -46,8 +46,17 @@ basedong=$ID
 # VPS ISP INFORMATION
 echo -e "$ITAM"
 MYIP=$(curl -s ifconfig.me )
-REGION=$( curl -s ipinfo.io/region?token=ce3da57536810d )
-CITY=$( curl -s ipinfo.io/city?token=ce3da57536810d )
+# Token ipinfo opsional — set IPINFO_TOKEN di environment atau /etc/xray/.ipinfo_token.
+if [ -z "${IPINFO_TOKEN:-}" ] && [ -r /etc/xray/.ipinfo_token ]; then
+    IPINFO_TOKEN="$(tr -d '[:space:]' < /etc/xray/.ipinfo_token)"
+fi
+if [ -n "${IPINFO_TOKEN:-}" ]; then
+    REGION=$( curl -s "ipinfo.io/region?token=${IPINFO_TOKEN}" )
+    CITY=$( curl -s "ipinfo.io/city?token=${IPINFO_TOKEN}" )
+else
+    REGION=$( curl -s ipinfo.io/region )
+    CITY=$( curl -s ipinfo.io/city )
+fi
 
 # CHEK STATUS
 tls_v2ray_status=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)

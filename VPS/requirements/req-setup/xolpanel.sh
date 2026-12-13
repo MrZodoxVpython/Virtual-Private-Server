@@ -11,6 +11,7 @@ apt install -y python3 python3-pip git unzip wget
 
 # Download xolpanel
 echo "Mengunduh xolpanel.zip..."
+cd /root || exit 1
 wget -q https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/xolpanel.zip
 
 # Verifikasi apakah file berhasil diunduh
@@ -20,14 +21,16 @@ if [ ! -f xolpanel.zip ]; then
 fi
 
 # Ekstrak xolpanel
+rm -rf /root/xolpanel
 unzip -o xolpanel.zip > /dev/null 2>&1
-if [ ! -d xolpanel ]; then
+if [ ! -d /root/xolpanel ]; then
     echo "Gagal mengekstrak xolpanel.zip!"
     exit 1
 fi
+rm -f xolpanel.zip
 
 # Instalasi requirements Python
-pip3 install -r xolpanel/requirements.txt
+pip3 install -r /root/xolpanel/requirements.txt
 pip3 install pillow
 
 # Input konfigurasi dari pengguna
@@ -37,16 +40,19 @@ read -e -p "[*] Input Your Telegram ID     : " tokomard
 read -e -p "[*] Input Your Subdomain       : " domain
 
 # Simpan ke file konfigurasi
+mkdir -p /root/xolpanel
+chmod 700 /root/xolpanel
 cat > /root/xolpanel/var.txt <<EOF
 BOT_TOKEN="$bottoken"
 ADMIN="$tokomard"
 DOMAIN="$domain"
 EOF
+chmod 600 /root/xolpanel/var.txt
 
 clear
 echo "Konfigurasi berhasil disimpan!"
 echo -e "==============================="
-echo "Bot Token     : $bottoken"
+echo "Bot Token     : ${bottoken:0:8}…(disembunyikan)"
 echo "Telegram ID   : $tokomard"
 echo "Subdomain     : $domain"
 echo -e "==============================="

@@ -8,6 +8,8 @@
 
 # initialisasi var
 export DEBIAN_FRONTEND=noninteractive
+red()  { echo -e "\033[31;1m${*}\033[0m"; }
+green(){ echo -e "\033[32;1m${*}\033[0m"; }
 OS=`uname -m`;
 MYIP=$(wget -qO- ifconfig.co);
 MYIP2="s/xxxxxxxxx/$MYIP/g";
@@ -17,16 +19,91 @@ domain=$(cat /root/domain)
 # Install OpenVPN dan Easy-RSA
 apt install openvpn easy-rsa unzip -y
 apt install openssl iptables iptables-persistent -y
-mkdir -p /etc/openvpn/server/easy-rsa/
-cd /etc/openvpn/
-wget https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/vpn.zip
-unzip vpn.zip
-rm -f vpn.zip
-chown -R root:root /etc/openvpn/server/easy-rsa/
+
+# === Generate PKI sendiri (JANGAN pakai CA dari repo) ===
+# CA + server key lama dulu publik di repo → harus dianggap compromised.
+EASYRSA_DIR=/etc/openvpn/server/easy-rsa
+mkdir -p "$EASYRSA_DIR"
+cd "$EASYRSA_DIR" || exit 1
+
+if [ ! -f pki/ca.crt ]; then
+    # easy-rsa 3.x: sediakan binary easyrsa di direktori kerja
+    if [ ! -x ./easyrsa ]; then
+        if command -v make-cadir >/dev/null 2>&1; then
+            make-cadir "$EASYRSA_DIR" >/dev/null 2>&1 || true
+        fi
+        if [ ! -x ./easyrsa ]; then
+            for src in /usr/share/easy-rsa/easyrsa /usr/share/easy-rsa/3/easyrsa /usr/share/easy-rsa/3.0/easyrsa; do
+                if [ -f "$src" ]; then cp -f "$src" ./easyrsa; break; fi
+            done
+        fi
+    fi
+    if [ ! -x ./easyrsa ]; then
+        red "[ BENJAMIN ] easy-rsa tidak ditemukan — PKI OpenVPN tidak dibuat."
+        red "             Install: apt install easy-rsa"
+    else
+        cat > vars <<EOF
+set_var EASYRSA_ALGO        ec
+set_var EASYRSA_CURVE       secp384r1
+set_var EASYRSA_CA_EXPIRE   3650
+set_var EASYRSA_CERT_EXPIRE 3650
+set_var EASYRSA_DN          cn_only
+set_var EASYRSA_REQ_CN      Tokomard-OpenVPN-CA
+EOF
+        ./easyrsa --batch init-pki
+        ./easyrsa --batch build-ca nopass
+        ./easyrsa --batch build-server-full server nopass
+        ./easyrsa --batch gen-dh
+        openvpn --genkey secret ta.key
+    fi
+fi
+
+cd /etc/openvpn/server || exit 1
+if [ -f "$EASYRSA_DIR/pki/ca.crt" ]; then
+    cp -f "$EASYRSA_DIR/pki/ca.crt"            ca.crt
+    cp -f "$EASYRSA_DIR/pki/issued/server.crt" server.crt
+    cp -f "$EASYRSA_DIR/pki/private/server.key" server.key
+    cp -f "$EASYRSA_DIR/pki/dh.pem"            dh2048.pem
+    cp -f "$EASYRSA_DIR/ta.key"                ta.key
+    chmod 600 server.key ta.key
+    chown -R root:root /etc/openvpn/server/easy-rsa/
+else
+    red "[ BENJAMIN ] PKI tidak tersedia — OpenVPN tidak akan start tanpa ca/cert/key."
+fi
+
+# === Server config (TCP 1194 & UDP 2200) ===
+for proto_port in "tcp 1194" "udp 2200"; do
+    set -- $proto_port
+    cat > "/etc/openvpn/server/server-$1-$2.conf" <<EOF
+port $2
+proto $1
+dev tun
+ca ca.crt
+cert server.crt
+key server.key
+dh dh2048.pem
+tls-auth ta.key 0
+server 10.6.0.0 255.255.255.0
+ifconfig-pool-persist ipp.txt
+push "redirect-gateway def1 bypass-dhcp"
+push "dhcp-option DNS 1.1.1.1"
+push "dhcp-option DNS 8.8.8.8"
+keepalive 10 120
+cipher AES-256-CBC
+auth SHA256
+user nobody
+group nogroup
+persist-key
+persist-tun
+status openvpn-status-$1-$2.log
+verb 3
+plugin /usr/lib/openvpn/openvpn-plugin-auth-pam.so openvpn
+EOF
+done
 
 cd
 mkdir -p /usr/lib/openvpn/
-cp /usr/lib/x86_64-linux-gnu/openvpn/plugins/openvpn-plugin-auth-pam.so /usr/lib/openvpn/openvpn-plugin-auth-pam.so
+cp /usr/lib/x86_64-linux-gnu/openvpn/plugins/openvpn-plugin-auth-pam.so /usr/lib/openvpn/openvpn-plugin-auth-pam.so 2>/dev/null || true
 
 # nano /etc/default/openvpn
 sed -i 's/#AUTOSTART="all"/AUTOSTART="all"/g' /etc/default/openvpn
@@ -155,7 +232,6 @@ systemctl enable openvpn
 systemctl start openvpn
 /etc/init.d/openvpn restart
 
-# Delete script
-history -c
+# Hapus script installer (history TIDAK dihapus — biarkan jejak audit)
 rm -f /root/vpn.sh
 

@@ -1,3 +1,4 @@
+#!/bin/bash
 domain=$(cat /etc/xray/domain)
 tls="443"
 none="80"

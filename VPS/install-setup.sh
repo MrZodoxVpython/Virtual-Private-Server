@@ -256,7 +256,6 @@ done
 
 # --- Versioning and Reboot ---
 yellow "[ BENJAMIN ]" green "=== STARTED VERSIONING AND REBOOT ==="
-history -c
 curl -sS https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/versi > /opt/.ver
 curl -sS ipv4.icanhazip.com > /etc/myipvps
 

@@ -27,7 +27,7 @@ TARGET="/usr/bin/update"
 SELF_INSTALL="/usr/bin/update.sh"
 
 # sha256 dari isi updater patched (di bawah, di antara heredoc)
-EXPECTED_SHA="2aae05224d62f3b188742d9581c4f4ab37266c94b02f7e4f25540ab9db57e809"
+EXPECTED_SHA="bd468a96bf3eba5b76792646e246a96d60e3504b98aba18c5f9f13df3172da2a"
 
 red='\e[1;31m'; green='\e[0;32m'; yellow='\e[1;33m'; NC='\e[0m'
 
@@ -101,7 +101,7 @@ FILES=(
   "menu/system/restart.sh|/usr/bin/restart"
   "menu/system/certv2ray.sh|/usr/bin/certv2ray"
   "menu/system/add-host.sh|/usr/bin/add-host"
-  "menu/system/speedtest_cli.py|/usr/bin/speedtest"
+  "menu/system/speedtest-bin|/usr/bin/speedtest"
   "menu/system/xpnotnormal.sh|/usr/bin/xp"
   "menu/system/m-domain.sh|/usr/bin/m-domain"
   "menu/system/certv2rayforce.sh|/usr/bin/certv2rayforce"
@@ -131,6 +131,18 @@ FILES=(
   "xray/shadowshocks/trialssws.sh|/usr/bin/trialssws"
   "menu/system/tcp.sh|/usr/bin/m-tcp"
   "menu/service/clear-cache/clearcache.sh|/usr/bin/clearcache"
+  "menu/service/check-service/running.sh|/usr/bin/running"
+  "client/backup.sh|/usr/bin/backup"
+  "client/restore.sh|/usr/bin/restore"
+  "webadmin.sh|/usr/bin/webadmin"
+  "xray/vmess/add-ws.sh|/usr/bin/add-ws"
+  "xray/vmess/del-ws.sh|/usr/bin/del-ws"
+  "xray/vless/add-vless.sh|/usr/bin/add-vless"
+  "xray/vless/del-vless.sh|/usr/bin/del-vless"
+  "xray/trojan/add-tr.sh|/usr/bin/add-tr"
+  "xray/trojan/del-tr.sh|/usr/bin/del-tr"
+  "xray/shadowshocks/add-ssws.sh|/usr/bin/add-ssws"
+  "xray/shadowshocks/del-ssws.sh|/usr/bin/del-ssws"
 )
 
 echo -e "${yellow}╔════════════════════════════════════════════════╗${NC}"
