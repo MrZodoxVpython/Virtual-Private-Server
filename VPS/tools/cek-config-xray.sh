@@ -235,6 +235,11 @@ while IFS= read -r entry; do
     awk -v ln="$adj" 'NR!=ln' "$tmpf" > "${tmpf}.2" && mv "${tmpf}.2" "$tmpf"
   fi
 
+  # mktemp membuat file 0600 root:root. Samakan mode/owner dengan config asli
+  # sebelum di-mv, supaya xray (User=www-data) tetap bisa membacanya.
+  chmod --reference="$CONFIG" "$tmpf" 2>/dev/null || chmod 644 "$tmpf"
+  chown --reference="$CONFIG" "$tmpf" 2>/dev/null || true
+
   if mv -f "$tmpf" "$CONFIG"; then
     echo -e "${green}✅ ${user} (${tag}) dipulihkan — expired ${exp}${NC}"
     fixed=$((fixed+1))

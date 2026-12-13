@@ -165,6 +165,14 @@ function process_account_in_tag() {
       [[ "${block_lines[user_line_index]}" =~ ([0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] && save_original_date "$target_user" "$tag" "${BASH_REMATCH[1]}"
       save_backup_line "$target_user" "$tag" "$next_line"
 
+# Helper lock mungkin belum terpasang (instalasi lama, atau
+# ins-xray.sh versi lama). Tanpa fallback ini `xray_lock` menjadi
+# command-not-found dan `|| exit 1` mematikan menu add/del akun.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock >/dev/null 2>&1 || xray_lock() { return 0; }
+xray_lock 30 || exit 1
       sed -i "${abs_line_num}s/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\$/locked/" "$CONFIG_FILE"
       sed -i "$((abs_line_num + 1))s@\"password\"[[:space:]]*:[[:space:]]*\"[^\"]*\"@\"password\": \"locked\"@" "$CONFIG_FILE"
 

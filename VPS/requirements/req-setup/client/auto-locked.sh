@@ -84,6 +84,14 @@ auto_lock_accounts() {
                 continue
               fi
 
+# Helper lock mungkin belum terpasang (instalasi lama, atau
+# ins-xray.sh versi lama). Tanpa fallback ini `xray_lock` menjadi
+# command-not-found dan `|| exit 1` mematikan menu add/del akun.
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock >/dev/null 2>&1 || xray_lock() { return 0; }
+xray_lock 30 || exit 1
               if ! sed -i "${abs_line_num}s/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\$/locked/" "$CONFIG_FILE" \
                  || ! sed -i "$((abs_line_num + 1))s@\"password\"[[:space:]]*:[[:space:]]*\"[^\"]*\"@\"password\": \"locked\"@" "$CONFIG_FILE"; then
                 echo "❌ Gagal menulis config untuk '$username' ($tag)" >&2

@@ -90,12 +90,16 @@ svc_state() {
     printf '%s' "$out"
 }
 
-tls_v2ray_status=$(svc_state xray)
-vless_tls_v2ray_status=$(svc_state xray)
-nontls_v2ray_status=$(svc_state xray)
-vless_nontls_v2ray_status=$(svc_state xray)
-trojan_server=$(svc_state xray)
-shadowsocks=$(svc_state xray)
+# Enam baris di bawah dulu memanggil `svc_state xray` terpisah, padahal
+# keenamnya menanyakan unit yang SAMA -> 6x fork systemctl tiap buka menu.
+# Cukup satu panggilan, lalu salin ke variabel tampilan.
+_xray_state="$(svc_state xray)"
+tls_v2ray_status="$_xray_state"
+vless_tls_v2ray_status="$_xray_state"
+nontls_v2ray_status="$_xray_state"
+vless_nontls_v2ray_status="$_xray_state"
+trojan_server="$_xray_state"
+shadowsocks="$_xray_state"
 dropbear_status=$(svc_state dropbear)
 wstls=$(svc_state ws-stunnel)
 stunnel_service=$(svc_state stunnel4)
@@ -244,7 +248,8 @@ kernelku=$(uname -r)
 Name=$"Tokomard"
 Exp=$"Lifetime"
 # GETTING DOMAIN NAME
-Domen="$(cat /etc/xray/domain)"
+Domen="$(cat /etc/xray/domain 2>/dev/null)"
+[ -n "$Domen" ] || Domen="(belum diset)"
 
 echo -e "\e[1;31m"
 echo " ███████╗██╗   ██╗██████╗ ███████╗███████╗██╗     ";
@@ -257,7 +262,7 @@ echo -e "\e[0m"
 echo -e "\e[1;35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
 echo -e "\e[1;36m              🧠 SYSTEM INFORMATION 🧠           \e[0m"
 echo -e "\e[1;35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
-echo -e "\e[1;33m Hostname     \e[0m: \e[1;37m$HOSTNAME"
+echo -e "\e[1;33m Hostname     \e[0m: \e[1;37m${HOSTNAME:-$(hostname 2>/dev/null)}"
 echo -e "\e[1;33m OS Name      \e[0m: \e[1;37m$Tipe"
 echo -e "\e[1;33m Total RAM    \e[0m: \e[1;37m${totalram} MB"
 echo -e "\e[1;33m Public IP    \e[0m: \e[1;37m$MYIP"
@@ -284,7 +289,7 @@ echo -e "\e[1;33m XRAYS Vless None TLS  \e[0m: \e[1;32m$status_nontls_vless"
 echo -e "\e[1;33m XRAYS Trojan          \e[0m: \e[1;32m$status_virus_trojan"
 echo -e "\e[1;33m Shadowsocks           \e[0m: \e[1;32m$status_shadowsocks"
 echo -e "\e[1;33m Websocket TLS         \e[0m: \e[1;32m$swstls"
-echo -e "\e[1;33m Websocket None TLS    \e[0m: \e[1;32m$swstls"
+echo -e "\e[1;33m Websocket None TLS    \e[0m: \e[1;32m$swsdrop"
 echo -e "\e[1;35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"
 echo -e "\e[1;36m 🔗 Telegram: t.me/MrZodoxVpython | Elite Panel  \e[0m"
 echo -e "\e[1;35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\e[0m"

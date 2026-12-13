@@ -20,6 +20,10 @@ if [ -z "$LOG" ] || [ ! -r "$LOG" ]; then
         exit 1
 fi
 
+# Nama tetap di /tmp bisa dibajak symlink (script ini jalan sebagai root).
+tendang_tmpdir="$(mktemp -d)" || exit 1
+trap 'rm -rf "$tendang_tmpdir"' EXIT
+
 if [ "${OS:-0}" -eq 1 ]; then
 	service ssh restart > /dev/null 2>&1;
 fi
@@ -49,14 +53,14 @@ fi
                 jumlah[$i]=0;
                 i=$i+1;
 			done
-        cat "$LOG" | grep -i dropbear | grep -i "Password auth succeeded" > /tmp/log-db.txt
+        cat "$LOG" | grep -i dropbear | grep -i "Password auth succeeded" > "$tendang_tmpdir/log-db.txt"
         proc=( `ps aux | grep -i dropbear | awk '{print $2}'`);
         for PID in "${proc[@]}"
 			do
-                cat /tmp/log-db.txt | grep "dropbear\[$PID\]" > /tmp/log-db-pid.txt
-                NUM=`cat /tmp/log-db-pid.txt | wc -l`;
-                USER=`cat /tmp/log-db-pid.txt | awk '{print $10}' | sed 's/'\''//g'`;
-                IP=`cat /tmp/log-db-pid.txt | awk '{print $12}'`;
+                cat "$tendang_tmpdir/log-db.txt" | grep "dropbear\[$PID\]" > "$tendang_tmpdir/log-db-pid.txt"
+                NUM=`cat "$tendang_tmpdir/log-db-pid.txt" | wc -l`;
+                USER=`cat "$tendang_tmpdir/log-db-pid.txt" | awk '{print $10}' | sed 's/'\''//g'`;
+                IP=`cat "$tendang_tmpdir/log-db-pid.txt" | awk '{print $12}'`;
                 if [ "${NUM:-0}" -eq 1 ]; then
                         i=0;
                         for user1 in "${username[@]}"
@@ -69,14 +73,14 @@ fi
 							done
                 fi
 			done
-        cat "$LOG" | grep -i sshd | grep -i "Accepted password for" > /tmp/log-db.txt
+        cat "$LOG" | grep -i sshd | grep -i "Accepted password for" > "$tendang_tmpdir/log-db.txt"
         data=( `ps aux | grep "\[priv\]" | sort -k 72 | awk '{print $2}'`);
         for PID in "${data[@]}"
 			do
-                cat /tmp/log-db.txt | grep "sshd\[$PID\]" > /tmp/log-db-pid.txt;
-                NUM=`cat /tmp/log-db-pid.txt | wc -l`;
-                USER=`cat /tmp/log-db-pid.txt | awk '{print $9}'`;
-                IP=`cat /tmp/log-db-pid.txt | awk '{print $11}'`;
+                cat "$tendang_tmpdir/log-db.txt" | grep "sshd\[$PID\]" > "$tendang_tmpdir/log-db-pid.txt";
+                NUM=`cat "$tendang_tmpdir/log-db-pid.txt" | wc -l`;
+                USER=`cat "$tendang_tmpdir/log-db-pid.txt" | awk '{print $9}'`;
+                IP=`cat "$tendang_tmpdir/log-db-pid.txt" | awk '{print $11}'`;
                 if [ "${NUM:-0}" -eq 1 ]; then
                         i=0;
                         for user1 in "${username[@]}"

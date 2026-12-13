@@ -28,14 +28,17 @@ validate_xray_config() {
         return 2
     fi
     if command -v xray >/dev/null 2>&1; then
-        local out
+        local out rc
         out="$(xray run -test -config "$cfg" 2>&1)"
+        rc=$?
         if printf '%s' "$out" | grep -qi 'permission denied'; then
             echo "⚠️  xray -test tidak bisa membaca $cfg (permission denied) — jalankan sebagai root."
             return 2
         fi
-        if printf '%s' "$out" | grep -qi 'failed to load\|failed to decode\|invalid character'; then
-            printf '%s\n' "$out" | grep -i 'failed\|invalid' | head -3
+        # Exit code adalah penentu utama. Config rusak keluar non-zero (mis. 23)
+        # walau pesan errornya tidak cocok pola teks apa pun.
+        if [ "$rc" -ne 0 ]; then
+            printf '%s\n' "$out" | grep -i 'failed\|invalid\|error' | head -3
             return 1
         fi
         return 0

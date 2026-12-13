@@ -98,6 +98,9 @@ auto_lock_accounts() {
                 continue
               fi
 
+              . /usr/local/lib/vps-update/xray-lock.sh 2>/dev/null || true
+              command -v xray_lock >/dev/null 2>&1 || xray_lock() { return 0; }
+              xray_lock 30 || continue
               if ! sed -i "${abs_line_num}s/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\$/locked/" "$CONFIG_FILE" \
                  || ! sed -i "$((abs_line_num + 1))s@\"password\"[[:space:]]*:[[:space:]]*\"[^\"]*\"@\"password\": \"locked\"@" "$CONFIG_FILE"; then
                 echo "❌ Gagal menulis config untuk '$username' ($tag)" >&2

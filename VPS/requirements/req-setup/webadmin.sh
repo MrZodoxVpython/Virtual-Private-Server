@@ -49,27 +49,27 @@ function menu_webadmin() {
             # Dulu: `curl -1sLf ... | gpg --dearmor -o <keyring>` tanpa cek.
             # Kalau unduhan gagal, gpg membuat keyring KOSONG dan apt lalu
             # menolak repo (atau lebih buruk: memakai repo tanpa verifikasi).
+            # Juga: /tmp/caddy.gpg.key bernama tetap -> bisa dibajak symlink
+            # karena script ini jalan sebagai root. Pakai mktemp -d.
+            caddy_tmpdir="$(mktemp -d)" || { echo "Gagal membuat direktori sementara"; return 1; }
             if curl -fsSL --connect-timeout 10 --max-time 60 \
-                    -o /tmp/caddy.gpg.key \
+                    -o "$caddy_tmpdir/caddy.gpg.key" \
                     'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
-               && [ -s /tmp/caddy.gpg.key ] \
-               && gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg /tmp/caddy.gpg.key; then
-                rm -f /tmp/caddy.gpg.key
+               && [ -s "$caddy_tmpdir/caddy.gpg.key" ] \
+               && gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg "$caddy_tmpdir/caddy.gpg.key"; then
                 if curl -fsSL --connect-timeout 10 --max-time 60 \
-                        -o /tmp/caddy-stable.list \
+                        -o "$caddy_tmpdir/caddy-stable.list" \
                         'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
-                   && [ -s /tmp/caddy-stable.list ]; then
-                    install -m 644 /tmp/caddy-stable.list /etc/apt/sources.list.d/caddy-stable.list
-                    rm -f /tmp/caddy-stable.list
+                   && [ -s "$caddy_tmpdir/caddy-stable.list" ]; then
+                    install -m 644 "$caddy_tmpdir/caddy-stable.list" /etc/apt/sources.list.d/caddy-stable.list
                     apt update && apt install caddy -y
                 else
-                    rm -f /tmp/caddy-stable.list
                     echo -e "${YELLOW}⚠ Repo Caddy gagal diunduh — Caddy dilewati.${NC}"
                 fi
             else
-                rm -f /tmp/caddy.gpg.key
                 echo -e "${YELLOW}⚠ GPG key Caddy gagal diunduh — Caddy dilewati.${NC}"
             fi
+            rm -rf "$caddy_tmpdir"
 
             PHP_VERSION=$(php -r "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;")
             PHP_FPM_SERVICE="php${PHP_VERSION}-fpm"

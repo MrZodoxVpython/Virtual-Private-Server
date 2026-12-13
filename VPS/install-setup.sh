@@ -72,7 +72,7 @@ fi
 # --- Fix /etc/hosts if Needed ---
 localip=$(hostname -I | cut -d' ' -f1)
 hst=$(hostname)
-dart=$(grep -w $(hostname) /etc/hosts | awk '{print $2}')
+dart=$(grep -w "$(hostname)" /etc/hosts | awk '{print $2}')
 if [[ "$hst" != "$dart" ]]; then
   echo "$localip $(hostname)" >> /etc/hosts
 fi
@@ -92,12 +92,13 @@ sleep 0.8
 # --- Install Kernel Headers If Needed ---
 totet=$(uname -r)
 REQUIRED_PKG="linux-headers-$totet"
-PKG_OK=$(dpkg-query -W --showformat='${Status}\n' $REQUIRED_PKG | grep "ALL DONE NOW it's installed")
-echo "Checking for $REQUIRED_PKG: $PKG_OK"
-if [ -z "$PKG_OK" ]; then
+# BUG LAMA: `dpkg-query ... | grep "ALL DONE NOW it's installed"` tidak pernah
+# cocok (dpkg mencetak "install ok installed"), jadi apt-get install selalu
+# dijalankan ulang. Pakai `dpkg -s` sebagai penentu.
+if ! dpkg -s "$REQUIRED_PKG" >/dev/null 2>&1; then
   echo -e "[ ${BRed}WARNING${NC} ] Trying to install and injected trojan...."
   echo "No $REQUIRED_PKG. Setting up $REQUIRED_PKG."
-  apt-get --yes install $REQUIRED_PKG
+  apt-get --yes install "$REQUIRED_PKG"
   green "[ BENJAMIN ] If you get error run this shit:"
   echo -e "[ ${BBlue}NOTES${NC} ] apt update && apt upgrade -y && reboot"
   echo -e "[ ${BBlue}NOTES${NC} ] Done? Then run this script again"
@@ -109,7 +110,7 @@ fi
 # --- Recheck Headers ---
 ttet=$(uname -r)
 ReqPKG="linux-headers-$ttet"
-if ! dpkg -s $ReqPKG >/dev/null 2>&1; then
+if ! dpkg -s "$ReqPKG" >/dev/null 2>&1; then
   rm /root/install-setup.sh >/dev/null 2>&1
   exit
 else
@@ -169,9 +170,9 @@ echo -e "${BYellow}${line}${NC}"
 # Prompt
 read -rp $'\e[1;36m🡺 Pilih opsi [1 / 2] : \e[0m' dns
 
-if [[ $dns -eq 1 ]]; then
+if [ "$dns" = "1" ]; then
   fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/cf.sh" /root/cf.sh && chmod +x /root/cf.sh && ( cd /root && ./cf.sh )
-elif [[ $dns -eq 2 ]]; then
+elif [ "$dns" = "2" ]; then
   read -rp "Enter Your Domain / Masukan Domain : " dom
   echo "IP=$dom" > /var/lib/ipvps.conf
   for path in /root/scdomain /etc/xray/scdomain /etc/xray/domain /etc/v2ray/domain /root/domain; do

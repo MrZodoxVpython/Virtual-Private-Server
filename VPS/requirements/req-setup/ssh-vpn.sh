@@ -495,6 +495,11 @@ PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 0 0 * * * root /usr/bin/xp
 END
 
+# cron mengabaikan file di /etc/cron.d yang mode-nya bukan 0644 (mis. 0600
+# akibat umask 077 pada sistem yang di-hardening). Tanpa chmod eksplisit,
+# reboot harian (re_otm) dan auto-remove (xp_otm) diam-diam tidak pernah jalan.
+chmod 644 /etc/cron.d/re_otm /etc/cron.d/xp_otm 2>/dev/null
+
 cat > /home/re_otm <<-END
 7
 END

@@ -63,9 +63,22 @@ ipmini_get() {
     return 0
 }
 
+# Ambil daftar ipmini SEKALI per proses. Sebelumnya ipmini_get dipanggil 4x
+# (CekUserIp, Name, PERMISSION, Exp) sehingga tiap buka menu bisa memicu
+# hingga 4 request jaringan.
+# CATATAN: cache harus diisi di TOP-LEVEL, bukan di dalam fungsi. Fungsi yang
+# dipanggil lewat `$(...)` berjalan di subshell, sehingga variabel yang di-set
+# di dalamnya hilang saat subshell selesai (cache tidak pernah terpakai).
+IPMINI_DATA=""
+ipmini_data() {
+    printf '%s\n' "$IPMINI_DATA"
+}
+
 # Fungsi untuk mengecek user dan IP
 CekUserIp() {
-    ipmini_get > /root/tmp
+    local tmpf
+    tmpf="$(mktemp)" || return 0
+    ipmini_data > "$tmpf"
     ttl=$(date +%Y-%m-%d)
 
     while read -r line; do
@@ -75,26 +88,39 @@ CekUserIp() {
         user=$(echo "$line" | awk '{print $3}')
         exp=$(echo "$line" | awk '{print $4}')
 
+        # Data ini datang dari file remote (ipmini). Jangan pernah dipakai
+        # mentah: $user masuk ke path file, $exp masuk ke `date -d`.
+        [[ "$user" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || continue
+        [[ "$exp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+
         if [[ "$ip" == "$MYIP" ]]; then
-            d1=$(date -d "$exp" +%s)
-            d2=$(date -d "$ttl" +%s)
+            d1=$(date -d "$exp" +%s 2>/dev/null) || continue
+            d2=$(date -d "$ttl" +%s 2>/dev/null) || continue
             exp2=$(( (d1 - d2) / 86400 ))
 
             if [[ "$exp2" -le 0 ]]; then
-                echo "$user" > /etc/.$user.ini
+                echo "$user" > "/etc/.${user}.ini"
             else
-                rm -f /etc/.$user.ini >/dev/null 2>&1
+                rm -f "/etc/.${user}.ini" >/dev/null 2>&1
             fi
         fi
-    done < /root/tmp
+    done < "$tmpf"
 
-    rm -f /root/tmp
+    rm -f "$tmpf"
 }
 
 # Ambil nama dari IP (cocokkan kolom ke-2 secara PERSIS, bukan substring)
-Name=$(ipmini_get | awk -v ip="$MYIP" '$2 == ip {print $3; exit}')
+IPMINI_DATA="$(ipmini_get)"
+Name=$(ipmini_data | awk -v ip="$MYIP" '$2 == ip {print $3; exit}')
 if [ -z "$Name" ]; then
     echo -e "\e[1;31mPermission Denied!\e[0m IP ($MYIP) tidak terdaftar di ipmini."
+    exit 1
+fi
+# $Name berasal dari file remote dan dipakai sebagai nama file di bawah.
+# Tanpa validasi, nilai seperti "../../etc/cron.d/x" menulis di luar
+# /usr/local/etc sebagai root.
+if ! [[ "$Name" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+    echo -e "\e[1;31mPermission Denied!\e[0m Nama klien di ipmini tidak valid."
     exit 1
 fi
 mkdir -p /usr/local/etc
@@ -115,7 +141,7 @@ CheckExp() {
 
 # Fungsi untuk cek izin akses VPS
 PERMISSION() {
-    IZIN=$(ipmini_get | awk -v ip="$MYIP" '$2 == ip {print $2; exit}')
+    IZIN=$(ipmini_data | awk -v ip="$MYIP" '$2 == ip {print $2; exit}')
     if [ -n "$MYIP" ] && [ "$MYIP" = "$IZIN" ]; then
         CheckExp
     else
@@ -146,7 +172,7 @@ fi
 if [ "$res" = "Expired" ]; then
     Exp="\e[36mExpired\033[0m"
 else
-    Exp=$(ipmini_get | awk -v ip="$MYIP" '$2 == ip {print $4; exit}')
+    Exp=$(ipmini_data | awk -v ip="$MYIP" '$2 == ip {print $4; exit}')
 fi
 
 # Variabel warna tambahan
@@ -345,6 +371,19 @@ case "$PROTOCOL" in
     ;;
 esac
 
+# ===== Lock config.json =====
+# Menu 7 juga melakukan read-modify-write pada config.json. Tanpa lock,
+# penambahan akun di sini bisa bertabrakan dengan cron auto-locked atau
+# add-*.sh yang berjalan bersamaan -> akun saling menimpa.
+# Helper bisa belum terpasang pada instalasi lama: fallback no-op agar
+# menu 7 tidak mati dengan "command not found".
+if [ -r /usr/local/lib/vps-update/xray-lock.sh ]; then
+    . /usr/local/lib/vps-update/xray-lock.sh
+fi
+command -v xray_lock   >/dev/null 2>&1 || xray_lock()   { return 0; }
+command -v xray_unlock >/dev/null 2>&1 || xray_unlock() { return 0; }
+xray_lock 30 || { echo "❌ Gagal mengambil lock config.json."; exit 1; }
+
 # ===== Backup config.json =====
 #replaced the 1 file only with the latest backup config json
 cp "$CONFIG_FILE" "${CONFIG_FILE}.bak"
@@ -381,18 +420,34 @@ for TAG in "${TAG_LIST[@]}"; do
   insert_into_tag "$TAG"
 done
 
-# Verifikasi akhir: config.json harus tetap JSON yang valid, kalau tidak
+# Verifikasi akhir: config.json harus tetap diterima xray, kalau tidak
 # xray akan gagal start dan SEMUA akun (bukan hanya yang baru) ikut mati.
-if command -v python3 >/dev/null 2>&1; then
-  if ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$CONFIG_FILE" 2>/dev/null; then
-    echo "❌ config.json menjadi TIDAK VALID. Mengembalikan backup..."
-    cp "${CONFIG_FILE}.bak" "$CONFIG_FILE"
-    echo "   Perubahan dibatalkan."
-    exit 1
+# CATATAN: config.json SENGAJA memuat baris komentar '#', jadi `python3
+# json.load` SELALU menolaknya dan membuat menu 7 rollback setiap kali.
+# Validasi yang benar adalah `xray run -test`, dengan jq/python hanya
+# sebagai cadangan bila xray tidak terpasang.
+_validate_cfg() {
+  if command -v xray >/dev/null 2>&1; then
+    xray run -test -config "$1" >/dev/null 2>&1
+    return $?
   fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$1" 2>/dev/null
+    return $?
+  fi
+  return 0
+}
+if ! _validate_cfg "$CONFIG_FILE"; then
+  echo "❌ config.json menjadi TIDAK VALID. Mengembalikan backup..."
+  cp "${CONFIG_FILE}.bak" "$CONFIG_FILE"
+  echo "   Perubahan dibatalkan."
+  exit 1
 fi
 
 echo "✅ Akun $PROTOCOL berhasil ditambahkan untuk user $USER (expired $EXP)."
+# Lepas lock sebelum restart: restart butuh waktu dan tidak perlu menahan
+# writer lain selama itu.
+xray_unlock 2>/dev/null || true
 systemctl restart xray 2>/dev/null && echo "✅ xray direstart."
 
 }
@@ -488,36 +543,46 @@ echo ""
 
 
 # Input menu
-read -p " Select menu :  "  benjaminwickman
-echo -e ""
+# Tanpa TTY, `read` langsung EOF dan case jatuh ke `*)` -> rekursi tanpa
+# henti (stack overflow / hang) saat dipanggil cron atau ssh non-interaktif.
+if [ ! -t 0 ]; then
+  echo "Menu butuh terminal interaktif." >&2
+  exit 1
+fi
+# `read` yang gagal (EOF / Ctrl-D) juga membuat loop tak berujung.
+# Dulu `exec bash "$0"` di cabang `*)` menumpuk proses baru terus-menerus;
+# sekarang cukup ulangi loop di proses yang sama.
+while true; do
+  read -p " Select menu :  " benjaminwickman || { echo ""; exit 0; }
+  echo -e ""
 
-case $benjaminwickman in
-1) clear ; m-sshovpn ;;
-2) clear ; m-vmess ;;
-3) clear ; m-vless ;;
-4) clear ; m-trojan ;;
-5) clear ; m-ssws ;;
-6) clear
-   # File ini dipasang oleh update.sh. Pada instalasi lama/belum update,
-   # file belum ada -> menu hanya mencetak "No such file or directory".
-   if [ -x /etc/xray/auto-lock.sh ]; then
-       /etc/xray/auto-lock.sh
-   elif [ -x /usr/bin/auto-lock ]; then
-       /usr/bin/auto-lock
-   else
-       echo "❌ /etc/xray/auto-lock.sh belum terpasang."
-       echo "   Jalankan menu 11 (Update Script) lebih dulu."
-       read -n 1 -s -r -p "Press any key to back on menu"
-       menu
-   fi ;;  # <-- Tambahan baru untuk account control by MrZodoxVpython X Benjamin.Wickman
-7) clear ; restore_via_key ;;    # <-- Tambahan baru untuk restore via key by BenjaminZodox
-8) clear ; webadmin ;;
-9) clear ; m-system ;;
-10) clear ; /sbin/reboot ;;
-11) clear ; update ;;
-c) clear ; clearcache ;;
-b) clear ; backup ;;
-r) clear ; restore ;;
-x) exit ;;
-*) echo "Input yang anda berikan tidak tersedia di script!" ; sleep 5 ; menu ;;
-esac
+  case $benjaminwickman in
+  1) clear ; m-sshovpn ;;
+  2) clear ; m-vmess ;;
+  3) clear ; m-vless ;;
+  4) clear ; m-trojan ;;
+  5) clear ; m-ssws ;;
+  6) clear
+     # File ini dipasang oleh update.sh. Pada instalasi lama/belum update,
+     # file belum ada -> menu hanya mencetak "No such file or directory".
+     if [ -x /etc/xray/auto-lock.sh ]; then
+         /etc/xray/auto-lock.sh
+     elif [ -x /usr/bin/auto-lock ]; then
+         /usr/bin/auto-lock
+     else
+         echo "❌ /etc/xray/auto-lock.sh belum terpasang."
+         echo "   Jalankan menu 11 (Update Script) lebih dulu."
+         read -n 1 -s -r -p "Press any key to back on menu"
+     fi ;;  # <-- Tambahan baru untuk account control by MrZodoxVpython X Benjamin.Wickman
+  7) clear ; restore_via_key ;;    # <-- Tambahan baru untuk restore via key by BenjaminZodox
+  8) clear ; webadmin ;;
+  9) clear ; m-system ;;
+  10) clear ; /sbin/reboot ;;
+  11) clear ; update ;;
+  c) clear ; clearcache ;;
+  b) clear ; backup ;;
+  r) clear ; restore ;;
+  x) exit 0 ;;
+  *) echo "Input yang anda berikan tidak tersedia di script!" ; sleep 2 ;;
+  esac
+done

@@ -49,6 +49,15 @@ cp -r /usr/local/bin "$BACKUP_DIR/usr_local_bin_$timestamp" 2>/dev/null
 cp -r /etc/stunnel "$BACKUP_DIR/etc_stunnel_$timestamp" 2>/dev/null
 cp -r /etc/systemd/system "$BACKUP_DIR/systemd_units_$timestamp" 2>/dev/null
 
+# Retensi: tiap pemanggilan menyalin direktori besar. Tanpa pembersihan,
+# disk VPS kecil penuh perlahan. Simpan 5 salinan terbaru per kategori.
+for prefix in etc_xray var_log_xray etc_v2ray home_vps usr_local_bin etc_stunnel systemd_units; do
+    # shellcheck disable=SC2012
+    ls -1dt "$BACKUP_DIR/${prefix}_"* 2>/dev/null | tail -n +6 | while IFS= read -r old; do
+        rm -rf "$old"
+    done
+done
+
 # Simpan penunjuk ke backup terbaru. restore.sh memakai nama ini untuk
 # mode default (tanpa RESTORE_TIMESTAMP). Tanpa symlink ini, restore
 # default selalu melaporkan "folder backup tidak ditemukan".

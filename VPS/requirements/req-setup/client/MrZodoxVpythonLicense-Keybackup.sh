@@ -79,6 +79,10 @@ insert_into_tag() {
     local COMMENT_LINE="        ${COMMENT_PREFIX} $USER $EXP"
 
     # Sisipkan baris komentar
+    # Kunci config: cron auto-lock bisa menulis bersamaan.
+    . /usr/local/lib/vps-update/xray-lock.sh 2>/dev/null || true
+    command -v xray_lock >/dev/null 2>&1 || xray_lock() { return 0; }
+    xray_lock 30 || return 1
     sed -i "${INSERT_LINE}i ${COMMENT_LINE}" "$CONFIG_FILE"
     # Sisipkan JSON_ENTRY tepat di bawah komentar
     sed -i "$((INSERT_LINE + 1))i ${JSON_ENTRY}" "$CONFIG_FILE"

@@ -16,11 +16,14 @@ clear
                echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
                echo "Thank you for removing the EXPIRED USERS"
                echo -e "\033[0;34m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"  
-               cat /etc/shadow | cut -d: -f1,8 | sed /:$/d > /tmp/expirelist.txt
-               totalaccounts=`cat /tmp/expirelist.txt | wc -l`
+               # Nama tetap di /tmp bisa dibajak symlink (root yang menulis).
+               del_tmpdir="$(mktemp -d)" || exit 1
+               trap 'rm -rf "$del_tmpdir"' EXIT
+               cat /etc/shadow | cut -d: -f1,8 | sed /:$/d > "$del_tmpdir/expirelist.txt"
+               totalaccounts=`cat "$del_tmpdir/expirelist.txt" | wc -l`
                for((i=1; i<=$totalaccounts; i++ ))
                do
-               tuserval=`head -n $i /tmp/expirelist.txt | tail -n 1`
+               tuserval=`head -n $i "$del_tmpdir/expirelist.txt" | tail -n 1`
                username=`echo $tuserval | cut -f1 -d:`
                userexp=`echo $tuserval | cut -f2 -d:`
                # Lewati baris tanpa tanggal expire (kolom ke-8 kosong).
