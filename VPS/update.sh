@@ -123,6 +123,9 @@ FILES=(
   "sshws/ws-stunnel|/usr/local/bin/ws-stunnel"
   "sshws/service-wsdropbear|/etc/systemd/system/ws-dropbear.service"
   "sshws/ws-stunnel.service|/etc/systemd/system/ws-stunnel.service"
+  # Helper lock config (dipakai add-*/del-*/renew-* agar tidak bentrok
+  # dengan cron auto-lock).
+  "lib/xray-lock.sh|/usr/local/lib/vps-update/xray-lock.sh"
   # Script tools (backup/restore/uninstall) juga tidak pernah ikut ter-update.
   "VPSROOT:tools/backup.sh|/usr/bin/backup-tools"
   "VPSROOT:tools/restore.sh|/usr/bin/restore-tools"
@@ -203,7 +206,7 @@ for entry in "${FILES[@]}"; do
   lsum="$(sha256sum "$target" 2>/dev/null | awk '{print $1}')"
   rsum="$(sha256sum "$tmp" | awk '{print $1}')"
 
-  if [ -n "$lsum" ] && [ "$lsum" = "$rsum" ]; then
+  if [ -n "$lsum" ] && [ "$lsum" = "$rsum" ] && [ "$FORCE" -eq 0 ]; then
     OK_LIST+=("${remote}|${target}")
   else
     DIFF_LIST+=("${remote}|${target}|${tmp}")
@@ -252,6 +255,11 @@ fi
 
 # ---------- 3. backup + pasang ----------
 mkdir -p "$BACKUP_DIR" || { echo -e "${red}❌ Gagal membuat folder backup${NC}"; exit 3; }
+# Retensi: simpan 14 backup terakhir saja, agar /root tidak penuh.
+if [ -d "$BACKUP_ROOT" ]; then
+  find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime +14 \
+    -exec rm -rf {} + 2>/dev/null || true
+fi
 : > "${BACKUP_DIR}/rollback.sh"
 {
   echo '#!/bin/bash'
@@ -279,8 +287,14 @@ for d in "${DIFF_LIST[@]}"; do
   mkdir -p "$(dirname "$target")" 2>/dev/null || true
   # /etc/xray menyimpan private key Xray, token, dan file lock berisi
   # password akun. Jangan biarkan 0755 (default mkdir).
+  # PENTING: jangan 700. xray.service berjalan sebagai User=www-data dan
+  # harus bisa menembus /etc/xray untuk membaca config.json + xray.crt/key.
+  # 700 root:root membuat Xray MATI setelah update.
   if [ "$(dirname "$target")" = "/etc/xray" ]; then
-    chmod 700 /etc/xray 2>/dev/null || true
+    chmod 750 /etc/xray 2>/dev/null || true
+    if getent group www-data >/dev/null 2>&1; then
+      chgrp www-data /etc/xray 2>/dev/null || true
+    fi
   fi
 
   # BUG LAMA: semua target dipasang dengan mode 755. Unit systemd

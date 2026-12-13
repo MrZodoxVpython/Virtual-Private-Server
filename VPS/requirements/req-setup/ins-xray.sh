@@ -615,6 +615,12 @@ green "=== ALL HAS BEEN COMPLETED ==="
 cd
 
 yellow "[ BENJAMIN ] === PROCESSING INSTALL ACCOUNT CONTROLS ==="
+# Helper lock config (flock). Dipakai add-*/del-*/renew-*/trial*/acc-control/
+# auto-locked agar tidak bentrok dengan cron auto-lock. Harus terpasang SEBELUM
+# skrip-skrip itu diunduh, kalau tidak xray_lock = command-not-found.
+mkdir -p /usr/local/lib/vps-update
+fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/lib/xray-lock.sh" /usr/local/lib/vps-update/xray-lock.sh \
+    || red "WARN: xray-lock helper gagal diunduh (lock config dinonaktifkan)"
 if fetch_file "https://raw.githubusercontent.com/MrZodoxVpython/Virtual-Private-Server/main/VPS/requirements/req-setup/client/acc-control.sh" /etc/xray/auto-lock.sh; then
     # Pasang cron auto-lock harian + unduh worker /etc/xray/auto-locked.sh.
     # Tanpa langkah ini, cron TIDAK PERNAH ada (dulu --install tak pernah dipanggil).
